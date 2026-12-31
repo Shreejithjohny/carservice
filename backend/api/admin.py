@@ -1,6 +1,9 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.db import IntegrityError, transaction
+
 from .models import (
+    AuditEvent,
     User,
     CustomerProfile,
     CarBrand,
@@ -30,8 +33,78 @@ from .models import (
 )
 
 
+class SoftDeleteAdmin(admin.ModelAdmin):
+    """Deleting here only hides the record; "Deleted" in the filter lists it and the action brings it back."""
+
+    actions = ["restore"]
+
+    class DeletedFilter(admin.SimpleListFilter):
+        title = "deleted"
+        parameter_name = "deleted"
+
+        def lookups(self, request, model_admin):
+            return [("yes", "Deleted"), ("all", "All")]
+
+        def queryset(self, request, queryset):
+            if self.value() == "all" or request.resolver_match.url_name.endswith("_change"):
+                return queryset
+            return queryset.exclude(deleted_at=None) if self.value() == "yes" else queryset.filter(deleted_at=None)
+
+    def get_queryset(self, request):
+        return self.model.all_objects.all()
+
+    def get_list_filter(self, request):
+        return [self.DeletedFilter, *super().get_list_filter(request)]
+
+    def delete_model(self, request, obj):
+        obj.soft_delete()
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            obj.soft_delete()
+
+    @admin.action(description="Restore selected (undo delete)")
+    def restore(self, request, queryset):
+        restored = 0
+        for obj in queryset.exclude(deleted_at=None):
+            try:
+                with transaction.atomic():
+                    obj.restore()
+                restored += 1
+            except IntegrityError:
+                self.message_user(request, f"{obj}: an active record with this number exists.", messages.ERROR)
+        self.message_user(request, f"Restored {restored}.")
+
+
+class KeepRecordsAdmin(admin.ModelAdmin):
+    """Financial records can't be deleted here, and nothing that would take them along."""
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class ReadOnlyAdmin(KeepRecordsAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(AuditEvent)
+class AuditEventAdmin(ReadOnlyAdmin):
+    list_display = ["created_at", "event", "actor", "target", "ip_address"]
+    list_filter = ["event", "created_at"]
+    search_fields = ["target", "request_id", "actor__email"]
+    list_select_related = ["actor"]
+
+
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    # Deleting an account would delete its bookings, invoices and payments: untick "Active" instead
+    def has_delete_permission(self, request, obj=None):
+        return False
+
     fieldsets = BaseUserAdmin.fieldsets + (
         ("Custom Fields", {"fields": ("role", "phone", "is_verified")}),
     )
@@ -66,7 +139,7 @@ class CarVariantAdmin(admin.ModelAdmin):
 
 
 @admin.register(Vehicle)
-class VehicleAdmin(admin.ModelAdmin):
+class VehicleAdmin(SoftDeleteAdmin):
     list_display = ["registration_number", "brand", "model", "variant_name", "customer", "fuel_type", "year"]
     search_fields = ["registration_number", "brand", "model", "variant_name"]
 
@@ -97,7 +170,7 @@ class ServiceAdmin(admin.ModelAdmin):
 
 
 @admin.register(ServiceBooking)
-class ServiceBookingAdmin(admin.ModelAdmin):
+class ServiceBookingAdmin(SoftDeleteAdmin):
     list_display = [
         "booking_reference",
         "customer",
@@ -151,17 +224,17 @@ class RepairRequestAdmin(admin.ModelAdmin):
 
 
 @admin.register(Invoice)
-class InvoiceAdmin(admin.ModelAdmin):
+class InvoiceAdmin(KeepRecordsAdmin):
     list_display = ["invoice_number", "booking", "total_amount", "payment_status", "created_at"]
 
 
 @admin.register(InvoiceItem)
-class InvoiceItemAdmin(admin.ModelAdmin):
+class InvoiceItemAdmin(KeepRecordsAdmin):
     list_display = ["invoice", "description", "item_type", "quantity", "total_price"]
 
 
 @admin.register(Payment)
-class PaymentAdmin(admin.ModelAdmin):
+class PaymentAdmin(KeepRecordsAdmin):
     list_display = ["transaction_id", "invoice", "customer", "amount", "method", "status", "created_at"]
     list_filter = ["status", "method", "provider"]
     search_fields = ["transaction_id", "invoice__invoice_number", "customer__email"]

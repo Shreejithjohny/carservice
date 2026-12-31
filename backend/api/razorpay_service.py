@@ -22,6 +22,7 @@ import requests
 from django.conf import settings
 from django.db import transaction
 
+from . import external
 from .models import Invoice, InvoiceStatus, NotificationType, Payment
 from .notification_service import notify_admins
 from .payment_service import PaymentError, notify_invoice_paid, payable_invoice
@@ -46,12 +47,23 @@ def razorpay_configured() -> bool:
 def _api(method: str, path: str, body: Optional[dict] = None) -> dict:
     if not razorpay_configured():
         raise PaymentError("Online payment is not set up yet. Please pay at the service center.", 503)
+
+    def send():
+        try:
+            answer = requests.request(
+                method, f"{API_URL}{path}", json=body, auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET), timeout=(5, 15)
+            )
+        except requests.RequestException as exc:
+            raise external.TransientError(type(exc).__name__) from None
+        if answer.status_code == 429 or answer.status_code >= 500:
+            raise external.TransientError(f"HTTP {answer.status_code}")
+        return answer
+
     try:
-        response = requests.request(
-            method, f"{API_URL}{path}", json=body, auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET), timeout=15
-        )
-    except requests.RequestException as exc:
-        logger.error("Razorpay request failed: %s", exc)
+        # Only reading is repeated. After a lost answer to a POST, the capture or refund may have happened.
+        response = external.call("razorpay", send, attempts=3 if method == "GET" else 1)
+    except external.ExternalServiceError as exc:
+        logger.error("Razorpay %s failed: %s", method, exc)
         raise PaymentError("Couldn't reach the payment service. Please try again.", 503) from exc
     if response.status_code >= 400:
         logger.error("Razorpay %s %s answered %s: %s", method, path, response.status_code, response.text[:300])
@@ -67,18 +79,42 @@ def _signature(secret: str, message: bytes) -> str:
     return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
 
 
+def _unpaid_order(invoice: Invoice) -> Optional[dict]:
+    """
+    The invoice's earlier order, if it can still be paid. Razorpay accepts one payment per order, so
+    using it again stops someone with two open tabs from paying twice.
+    """
+    if not invoice.razorpay_order_id:
+        return None
+    try:
+        order = _api("GET", f"/orders/{invoice.razorpay_order_id}")
+    except PaymentError:
+        return None
+    usable = order.get("status") in ("created", "attempted") and order.get("amount") == to_paise(invoice.grand_total)
+    return order if usable else None
+
+
 def create_order(invoice_id: int, user) -> Dict[str, Any]:
-    """Creates a Razorpay order for the invoice total and returns what Checkout needs."""
+    """
+    Creates a Razorpay order for the invoice total and returns what Checkout needs. The invoice is
+    locked only before and after talking to Razorpay, so a slow answer blocks nobody else.
+    """
     with transaction.atomic():
         invoice = payable_invoice(invoice_id, user)
+    order = _unpaid_order(invoice)
+    if order is None:
         order = _api("POST", "/orders", {
             "amount": to_paise(invoice.grand_total),
             "currency": "INR",
             "receipt": invoice.invoice_number,
             "notes": {"invoice_id": str(invoice.pk), "invoice_number": invoice.invoice_number},
         })
-        invoice.razorpay_order_id = order["id"]
-        invoice.save(update_fields=["razorpay_order_id", "updated_at"])
+        with transaction.atomic():
+            invoice = payable_invoice(invoice_id, user)  # it may have been paid or changed in the meantime
+            if to_paise(invoice.grand_total) != order["amount"]:
+                raise PaymentError("The invoice total just changed. Please try again.", 409)
+            invoice.razorpay_order_id = order["id"]
+            invoice.save(update_fields=["razorpay_order_id", "updated_at"])
     return {
         "key_id": settings.RAZORPAY_KEY_ID,
         "order_id": order["id"],
@@ -189,10 +225,18 @@ def record_payment(entity: dict) -> Optional[Payment]:
 
 def refund(payment: Payment, reason: str) -> str:
     """Refunds the whole payment through Razorpay; returns Razorpay's refund id (rfnd_...)."""
-    result = _api("POST", f"/payments/{payment.transaction_id}/refund", {
-        "amount": to_paise(payment.amount),
-        "notes": {"invoice_number": payment.invoice.invoice_number, "reason": reason[:200]},
-    })
+    path = f"/payments/{payment.transaction_id}"
+    try:
+        result = _api("POST", f"{path}/refund", {
+            "amount": to_paise(payment.amount),
+            "notes": {"invoice_number": payment.invoice.invoice_number, "reason": reason[:200]},
+        })
+    except PaymentError:
+        # An earlier try may have gone through with its answer lost: then the money is already back
+        if _api("GET", path).get("status") != "refunded":
+            raise
+        refunds = _api("GET", f"{path}/refunds").get("items") or [{}]
+        result = refunds[0]
     return str(result.get("id") or "")
 
 

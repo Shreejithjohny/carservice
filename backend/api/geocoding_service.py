@@ -5,22 +5,17 @@ Nominatim's usage policy asks for at most one request per second, an identifying
 caching of results, so all lookups go through here rather than straight from the browser:
 https://operations.osmfoundation.org/policies/nominatim/
 """
-import json
-import threading
-import time
 import urllib.parse
-import urllib.request
 
 from django.conf import settings
 from django.core.cache import cache
+
+from .external import ExternalServiceError, fetch_json
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org"
 CACHE_SECONDS = 24 * 60 * 60
 # Search near Bengaluru first, but still allow anywhere in India
 BENGALURU_VIEWBOX = "77.35,13.20,77.85,12.75"
-
-_lock = threading.Lock()
-_last_request_at = 0.0
 
 
 class GeocodingError(Exception):
@@ -28,23 +23,18 @@ class GeocodingError(Exception):
 
 
 def _get(path: str, params: dict):
-    global _last_request_at
-    url = f"{NOMINATIM_URL}/{path}?{urllib.parse.urlencode(params)}"
-    request = urllib.request.Request(url, headers={
-        "User-Agent": getattr(settings, "GEOCODER_USER_AGENT", "DoorStep car service (student project)"),
-        "Accept-Language": "en",
-    })
-    with _lock:  # at most one request per second, across all users of this server
-        wait = 1.0 - (time.monotonic() - _last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            with urllib.request.urlopen(request, timeout=6) as response:
-                return json.loads(response.read().decode())
-        except Exception as exc:
-            raise GeocodingError("Address search is unavailable right now.") from exc
-        finally:
-            _last_request_at = time.monotonic()
+    try:
+        return fetch_json(
+            "nominatim",
+            f"{NOMINATIM_URL}/{path}?{urllib.parse.urlencode(params)}",
+            {
+                "User-Agent": getattr(settings, "GEOCODER_USER_AGENT", "DoorStep car service (student project)"),
+                "Accept-Language": "en",
+            },
+            one_per_second=True,
+        )
+    except ExternalServiceError as exc:
+        raise GeocodingError("Address search is unavailable right now.") from exc
 
 
 def search_address(query: str) -> list:

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApi } from "../hooks/useApi";
+import { LoadMore } from "../components/LoadMore";
 import { Skeleton, Empty } from "../components/States";
 import { Receipt, Printer, X, Wallet, FileDown } from "lucide-react";
 import { api, ApiError, downloadFile } from "../services/api";
@@ -22,7 +23,7 @@ function rupees(value: number | string) {
 
 export function Invoices() {
   const { user } = useAuth();
-  const { data: invoices, loading, reload } = useApi<Invoice[]>("/api/invoices/");
+  const { data: invoices, loading, reload, more } = useApi<Invoice[]>("/api/invoices/");
   const { data: health } = useApi<{ payment_gateway?: string | null }>("/api/health-check/");
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
@@ -155,6 +156,7 @@ export function Invoices() {
           ))}
         </div>
       )}
+      <LoadMore more={more} shown={invoices?.length ?? 0} />
 
       {/* Printable Invoice Modal */}
       {selectedInvoice && (

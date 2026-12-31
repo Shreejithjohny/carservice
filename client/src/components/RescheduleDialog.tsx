@@ -5,22 +5,17 @@ import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { useLanguage } from "../hooks/useLanguage";
 import { Skeleton } from "./States";
+import { localDate } from "../utils/localDate";
 import type { Booking } from "../types";
 
 type Slot = { time: string; label: string; available: number; capacity: number; is_full: boolean };
-
-function isoDay(offsetDays: number) {
-  const d = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
-  // Local calendar date, not UTC (toISOString would give yesterday early in the morning in India)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 /** Lets the customer move a pickup to another date or time slot that still has room. */
 export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ booking: Booking; onClose: () => void; onDone: () => void }>) {
   const { push } = useToast();
   const { t } = useLanguage();
   const centerId = booking.service_center ?? booking.service_center_details?.id;
-  const [day, setDay] = useState(booking.preferred_date || isoDay(1));
+  const [day, setDay] = useState(booking.preferred_date || localDate(1));
   const [time, setTime] = useState("");
   const [busy, setBusy] = useState(false);
   const { data, loading } = useApi<{ slots: Slot[] }>(centerId && day ? `/api/service-centers/${centerId}/slots/?date=${day}` : null);
@@ -63,8 +58,8 @@ export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ bookin
             required
             className="mt-1 w-full rounded-2xl border border-zinc-200 px-4 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
             value={day}
-            min={isoDay(0)}
-            max={isoDay(30)}
+            min={localDate(0)}
+            max={localDate(30)}
             onChange={(e) => {
               setDay(e.target.value);
               setTime("");

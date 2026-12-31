@@ -3,6 +3,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { Clock3, Navigation, Route, XCircle, AlertTriangle, CalendarClock } from "lucide-react";
 import { RescheduleDialog } from "../components/RescheduleDialog";
 import { useApi } from "../hooks/useApi";
+import { LoadMore } from "../components/LoadMore";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { useLanguage, useStatusLabel } from "../hooks/useLanguage";
@@ -139,7 +140,7 @@ export function Track() {
   const isFinished = !booking || ["Completed", "Delivered", "Cancelled"].includes(booking.status);
   useEffect(() => {
     if (!bookingId || isFinished) return;
-    const t = setInterval(reloadTracking, 10000);
+    const t = setInterval(() => !document.hidden && reloadTracking(), 10000);
     return () => clearInterval(t);
     // reloadTracking is recreated every render; the interval only needs to restart when the booking changes
   }, [bookingId, isFinished]);
@@ -353,12 +354,12 @@ export function Track() {
 }
 
 export function History() {
-  const { data, loading, reload } = useApi<Booking[]>("/api/bookings/");
+  const { data, loading, reload, more } = useApi<Booking[]>("/api/bookings/");
   const { t } = useLanguage();
   const statusLabel = useStatusLabel();
   const done = data?.filter((b) => ["Delivered", "Cancelled", "Completed"].includes(b.status)) ?? [];
 
-  if (loading) return <Skeleton className="h-40" />;
+  if (loading && !data) return <Skeleton className="h-40" />;
   if (!done.length) return <Empty title="No past service history" />;
 
   return (
@@ -387,6 +388,7 @@ export function History() {
           )}
         </article>
       ))}
+      <LoadMore more={more} shown={data?.length ?? 0} />
     </div>
   );
 }

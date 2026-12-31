@@ -4,6 +4,7 @@ import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { Skeleton, Empty } from "../components/States";
 import { Building2 } from "lucide-react";
+import { LoadMore } from "../components/LoadMore";
 import { StaffSuggestions } from "../components/StaffSuggestions";
 import type { Booking, User } from "../types";
 
@@ -21,7 +22,7 @@ const STATUS_TABS = [
 ];
 
 export function ServiceCenterDashboard() {
-  const { data: bookings, loading, reload } = useApi<Booking[]>("/api/service-center/bookings/");
+  const { data: bookings, loading, reload, more } = useApi<Booking[]>("/api/service-center/bookings/");
   const { data: employees } = useApi<{ drivers: User[]; mechanics: User[] }>("/api/service-center/employees/");
   const { push } = useToast();
 
@@ -73,7 +74,7 @@ export function ServiceCenterDashboard() {
     }
   }
 
-  if (loading) return <Skeleton className="h-96" />;
+  if (loading && !bookings) return <Skeleton className="h-96" />;
 
   return (
     <div className="space-y-6">
@@ -100,7 +101,7 @@ export function ServiceCenterDashboard() {
         </div>
         <div className="glass rounded-2xl p-4 border border-emerald-200 dark:border-emerald-900/30">
           <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase">Completed</p>
-          <p className="text-2xl font-black mt-1">{counts["Completed"] || 0}</p>
+          <p className="text-2xl font-black mt-1">{counts["Completed"] || 0}{more && "+"}</p>
         </div>
       </div>
 
@@ -308,6 +309,7 @@ export function ServiceCenterDashboard() {
           })}
         </div>
       )}
+      <LoadMore more={more} shown={bookings?.length ?? 0} />
     </div>
   );
 }

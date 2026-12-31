@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../types";
-import { api, ApiError, clearSession, currentToken, isSignedOutError, saveSession } from "./api";
+import { api, ApiError, apiPage, clearSession, currentToken, isSignedOutError, saveSession } from "./api";
 
 const store = new Map<string, string>();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -107,5 +107,43 @@ describe("api", () => {
     expect(isSignedOutError(await api("/api/auth/me/").catch((e: unknown) => e))).toBe(false);
     vi.stubGlobal("fetch", vi.fn(async () => json(502, {})));
     expect(isSignedOutError(await api("/api/auth/me/").catch((e: unknown) => e))).toBe(false);
+  });
+});
+
+describe("when the server is briefly unreachable", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function run(answers: (Response | Error)[], init?: RequestInit) {
+    const fetchMock = vi.fn(async () => {
+      const next = answers.shift();
+      if (next instanceof Error) throw next;
+      return next as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = api("/api/service-types/", init).catch((e: ApiError) => e);
+    await vi.runAllTimersAsync();
+    return { result: await result, calls: fetchMock.mock.calls.length };
+  }
+
+  it("repeats reading, but never a request that changes something", async () => {
+    const offline = new TypeError("Failed to fetch");
+    expect(await run([offline, json(503, {}), json(200, { ok: true })])).toEqual({ result: { ok: true }, calls: 3 });
+    const post = await run([offline, json(200, {})], { method: "POST" });
+    expect(post.calls).toBe(1);
+    expect(post.result).toMatchObject({ status: 0, message: expect.stringContaining("Couldn't reach the server") });
+  });
+
+  it("does not repeat after the API's own answer that a map service failed", async () => {
+    expect((await run([json(502, { error: "Address search is unavailable" })])).calls).toBe(1);
+  });
+});
+
+describe("long lists", () => {
+  it("reports whether there is another page", async () => {
+    vi.stubGlobal("fetch", async () => new Response("[1]", { headers: { "X-Next-Page": "2", "X-Total-Count": "300" } }));
+    expect(await apiPage("/api/bookings/")).toEqual({ data: [1], nextPage: 2, total: 300 });
+    vi.stubGlobal("fetch", async () => new Response("[1]", { headers: { "X-Total-Count": "1" } }));
+    expect(await apiPage("/api/bookings/")).toEqual({ data: [1], nextPage: null, total: 1 });
   });
 });

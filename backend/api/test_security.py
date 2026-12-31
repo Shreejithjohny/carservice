@@ -185,7 +185,7 @@ class SessionTests(SecurityTestCase):
             victim = APIClient().post("/api/auth/google/", {"credential": "c"}, format="json")
         self.assertEqual(victim.status_code, 200)
         self.assertFalse(victim.data["user"]["has_password"])
-        self.assertEqual(self.sign_in("victim@gmail.com")[1].status_code, 400)
+        self.assertEqual(self.sign_in("victim@gmail.com")[1].status_code, 401)
         self.assertEqual(self.me(res.data["access"]), 401)
         self.assertEqual(attacker.post("/api/auth/refresh/").status_code, 401)
 
@@ -212,7 +212,7 @@ class GuessingTests(SecurityTestCase):
             "anon": None, "user": None, "sign_in": "3/min", "register": "3/min", "handover_code": "2/hour", "location": None,
         }):
             codes = [self.sign_in(f"nobody{i}@example.com")[1].status_code for i in range(4)]
-            self.assertEqual(codes, [400, 400, 400, 429])
+            self.assertEqual(codes, [401, 401, 401, 429])
             ServiceBooking.objects.filter(pk=self.booking.pk).update(status=BookingStatus.CONFIRMED)
             url = f"/api/driver/pickups/{self.booking.pk}/handover-otp/request/"
             self.assertEqual([self.as_user(self.driver).post(url).status_code for _ in range(3)], [200, 200, 429])

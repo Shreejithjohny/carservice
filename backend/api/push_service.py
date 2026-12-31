@@ -10,7 +10,6 @@ import base64
 import json
 import logging
 import os
-import threading
 import time
 from urllib.parse import urlsplit
 
@@ -23,6 +22,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.db import transaction
 
+from . import external
+from .background import run_in_background
 from .models import PushSubscription
 
 logger = logging.getLogger(__name__)
@@ -116,19 +117,25 @@ def send_to_subscription(subscription: PushSubscription, payload: dict) -> bool:
         subscription.delete()
         return False
     body = encrypt_payload(json.dumps(payload).encode()[:MAX_PAYLOAD], subscription.p256dh, subscription.auth)
-    response = requests.post(
-        subscription.endpoint,
-        data=body,
-        headers={
-            "Authorization": _vapid_authorization(subscription.endpoint),
-            "Content-Encoding": "aes128gcm",
-            "Content-Type": "application/octet-stream",
-            "TTL": "86400",
-            "Urgency": "high",
-        },
-        timeout=10,
-        allow_redirects=False,
-    )
+    headers = {
+        "Authorization": _vapid_authorization(subscription.endpoint),
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        "TTL": "86400",
+        "Urgency": "high",
+    }
+
+    def post():
+        try:
+            answer = requests.post(subscription.endpoint, data=body, headers=headers, timeout=(5, 10), allow_redirects=False)
+        except requests.RequestException as exc:
+            raise external.TransientError(type(exc).__name__) from None
+        if answer.status_code == 429 or answer.status_code >= 500:
+            raise external.TransientError(f"HTTP {answer.status_code}")
+        return answer
+
+    # Each browser maker's service has its own circuit breaker
+    response = external.call(f"push:{urlsplit(subscription.endpoint).hostname}", post, attempts=3, first_pause=1)
     if response.status_code in (404, 410):  # unsubscribed or expired
         subscription.delete()
         return False
@@ -151,11 +158,9 @@ def deliver(user_id: int, title: str, message: str, url: str) -> int:
 
 def push_to_user(user, title: str, message: str, url: str = "/") -> None:
     """
-    Queues a push for after the current database transaction, on a background thread, so the
+    Queues a push for after the current database transaction, in the background, so the
     request that caused the notification never waits for (or fails because of) the push service.
     """
     if not push_enabled() or not PushSubscription.objects.filter(user=user).exists():
         return
-    transaction.on_commit(
-        lambda: threading.Thread(target=deliver, args=(user.pk, title, message, url), daemon=True).start()
-    )
+    transaction.on_commit(lambda: run_in_background(deliver, user.pk, title, message, url))

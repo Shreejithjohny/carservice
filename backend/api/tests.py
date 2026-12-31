@@ -1446,7 +1446,7 @@ class ReturnDeliveryTests(TestCase):
         for _ in range(5):
             self.post(self.drv, "delivery-otp/verify/", {"otp_code": wrong})
         res = self.post(self.drv, "delivery-otp/verify/", {"otp_code": self.job.delivery_otp})
-        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.status_code, 429)
         self.assertIn("Maximum", res.data["error"])
 
 
@@ -1857,13 +1857,13 @@ class PasswordAuthTests(TestCase):
         res = self.register(phone="", password="Another#Pass91")
         self.assertEqual(res.status_code, 400)
         self.assertIn("already exists", res.data["error"])
-        self.assertEqual(self.login("meera@example.com", "Another#Pass91").status_code, 400)
+        self.assertEqual(self.login("meera@example.com", "Another#Pass91").status_code, 401)
 
     def test_same_message_for_unknown_account_and_wrong_password(self):
         self.register()
         wrong = self.login("meera@example.com", "nope-nope")
         unknown = self.login("nobody@example.com", "nope-nope")
-        self.assertEqual((wrong.status_code, unknown.status_code), (400, 400))
+        self.assertEqual((wrong.status_code, unknown.status_code), (401, 401))
         self.assertEqual(wrong.data["error"], unknown.data["error"])
 
     def test_lockout_after_five_wrong_passwords(self):
@@ -1918,7 +1918,7 @@ class RoleSignInTabTests(TestCase):
 
     def test_wrong_password_on_wrong_tab_reveals_nothing(self):
         res = self.login("tab_d@example.com", "not-it", "CUSTOMER")
-        self.assertEqual((res.status_code, res.data["error"]), (400, "Invalid email or password."))
+        self.assertEqual((res.status_code, res.data["error"]), (401, "Invalid email or password."))
         self.assertNotIn("account_role", res.data)
 
     def test_superuser_counts_as_admin(self):
@@ -1956,7 +1956,7 @@ class GeocodingTests(TestCase):
 
         calls = []
         payload = [{"display_name": "Koramangala, Bengaluru, Karnataka, India", "lat": "12.9352", "lon": "77.6245"}]
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", self.fake_urlopen(payload, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen(payload, calls)):
             res = self.client.get("/api/location/search/?q=Koramangala")
             again = self.client.get("/api/location/search/?q=koramangala")
         self.assertEqual(res.status_code, 200)
@@ -1969,7 +1969,7 @@ class GeocodingTests(TestCase):
         from unittest import mock
 
         calls = []
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", self.fake_urlopen({"display_name": "100 Feet Road, Indiranagar"}, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen({"display_name": "100 Feet Road, Indiranagar"}, calls)):
             res = self.client.get("/api/location/reverse/?lat=12.97841&lng=77.64081")
         self.assertEqual(res.data["address"], "100 Feet Road, Indiranagar")
         self.assertEqual(self.client.get("/api/location/reverse/?lat=abc&lng=1").status_code, 400)
@@ -1979,7 +1979,7 @@ class GeocodingTests(TestCase):
     def test_service_down_gives_a_friendly_502(self):
         from unittest import mock
 
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", side_effect=OSError("no network")):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")):
             res = self.client.get("/api/location/search/?q=Whitefield")
         self.assertEqual(res.status_code, 502)
         self.assertIn("Move the map", res.data["error"])
@@ -2014,7 +2014,7 @@ class RoutingTests(TestCase):
         from unittest import mock
 
         calls = []
-        with mock.patch("api.routing_service.urllib.request.urlopen", self.fake_urlopen(self.OSRM_REPLY, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen(self.OSRM_REPLY, calls)):
             res = self.client.get("/api/location/route/?from=12.97841,77.64081&to=12.9352,77.6245")
             # GPS jitter of a few metres reuses the cached route
             again = self.client.get("/api/location/route/?from=12.97843,77.64079&to=12.9352,77.6245")
@@ -2035,9 +2035,9 @@ class RoutingTests(TestCase):
     def test_no_route_or_service_down_gives_502(self):
         from unittest import mock
 
-        with mock.patch("api.routing_service.urllib.request.urlopen", self.fake_urlopen({"code": "NoRoute", "routes": []}, [])):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen({"code": "NoRoute", "routes": []}, [])):
             self.assertEqual(self.client.get("/api/location/route/?from=12.97,77.64&to=12.93,77.62").status_code, 502)
-        with mock.patch("api.routing_service.urllib.request.urlopen", side_effect=OSError("no network")):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")):
             self.assertEqual(self.client.get("/api/location/route/?from=12.98,77.64&to=12.93,77.62").status_code, 502)
 
     def test_requires_sign_in(self):
@@ -2348,7 +2348,7 @@ class GoogleSignInTests(TestCase):
         self.assertEqual(self.google().status_code, status.HTTP_403_FORBIDDEN)
 
     def test_bad_credential_and_google_outage(self):
-        self.assertEqual(self.google(error=GoogleSignInError("expired")).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.google(error=GoogleSignInError("expired")).status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(self.google(error=GoogleUnavailableError("timeout")).status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(self.client.post("/api/auth/google/", {}, format="json").status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(User.objects.exists())
@@ -2902,7 +2902,7 @@ class RetiredManagerRoleTests(TestCase):
         self.assertNotIn("access", res.data)
         # A wrong password still gets the usual answer, so the message doesn't reveal the account
         wrong = self.client.post("/api/auth/login/", {"identifier": "old_m@example.com", "password": "nope"}, format="json")
-        self.assertEqual(wrong.status_code, 400)
+        self.assertEqual(wrong.status_code, 401)
         with override_settings(GOOGLE_CLIENT_ID="cid"), patch(
             "api.views.verify_google_credential", return_value={"email": "old_m@example.com", "email_verified": True}
         ):
@@ -2987,7 +2987,7 @@ class ProductionSettingsTests(TestCase):
         self.assertEqual(loaded["engine"], "django.db.backends.postgresql")
         self.assertEqual((loaded["name"], loaded["user"], loaded["password"], loaded["host"], loaded["port"]),
                          ("doorstep", "u", "p@ss", "db.example.com", "5432"))
-        self.assertEqual(loaded["options"], {"sslmode": "require"})
+        self.assertEqual(loaded["options"], {"sslmode": "require", "connect_timeout": 5})
         self.assertTrue(loaded["ssl"] and loaded["cookie"])
         self.assertEqual(loaded["csrf"], ["https://app.example.com"])
 
@@ -3020,9 +3020,9 @@ class ProductionSettingsTests(TestCase):
 
     def test_a_database_reached_over_the_internet_is_always_encrypted(self):
         remote = json.loads(self.load(DATABASE_URL="postgres://u:p@db.example.com/doorstep").stdout)
-        self.assertEqual(remote["options"], {"sslmode": "require"})
+        self.assertEqual(remote["options"], {"sslmode": "require", "connect_timeout": 5})
         internal = json.loads(self.load(DATABASE_URL="postgres://u:p@dpg-abc123-a/doorstep").stdout)
-        self.assertEqual(internal["options"], {})
+        self.assertEqual(internal["options"], {"connect_timeout": 5})
 
     def test_razorpay_with_keys_and_mysql_url(self):
         run = self.load(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="rzp_live_x", RAZORPAY_KEY_SECRET="s",

@@ -45,7 +45,11 @@ export function hasSession(): boolean {
 function refreshAccessToken(): Promise<RefreshResult> {
   refreshing ??= (async (): Promise<RefreshResult> => {
     try {
-      const res = await fetch(`${BASE}/api/auth/refresh/`, { method: "POST", credentials: "same-origin" });
+      const res = await fetch(`${BASE}/api/auth/refresh/`, {
+        method: "POST",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(20_000),
+      });
       if (!res.ok) return res.status === 401 ? "refused" : "unavailable";
       const data = (await res.json()) as { access?: unknown };
       // Only ever use something shaped like a token, whatever the response contains
@@ -92,10 +96,48 @@ function send(path: string, init: RequestInit): Promise<Response> {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  return fetch(`${BASE}${path}`, { ...init, headers });
+  const isUpload = init.body instanceof FormData;
+  return withRetries(!init.method || init.method === "GET", () =>
+    fetch(`${BASE}${path}`, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(isUpload ? 120_000 : 30_000) }),
+  );
+}
+
+const RETRY_PAUSES_MS = [500, 1500];
+
+/**
+ * Reading may be repeated when the server is briefly unreachable, e.g. while it restarts. Anything that
+ * changes data is sent once: it may have worked although the answer was lost.
+ */
+async function withRetries(mayRepeat: boolean, request: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const last = !mayRepeat || attempt >= RETRY_PAUSES_MS.length;
+    try {
+      const res = await request();
+      // A 502 with JSON is the API saying that a map service failed; only a proxy's own 502 is temporary
+      const temporary = res.status === 503 || res.status === 504 || (res.status === 502 && !res.headers.get("Content-Type")?.includes("json"));
+      if (last || !temporary) return res;
+    } catch (err) {
+      const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+      if (last || timedOut) {
+        throw new ApiError(0, timedOut ? "The server took too long to answer. Please try again." : "Couldn't reach the server. Check your connection and try again.");
+      }
+    }
+    // Randomised, so all open pages don't come back at the same moment
+    await new Promise((resolve) => setTimeout(resolve, RETRY_PAUSES_MS[attempt] * (0.5 + Math.random())));
+  }
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await apiPage<T>(path, init)).data;
+}
+
+function numberHeader(res: Response, name: string): number | null {
+  const value = res.headers.get(name);
+  return value ? Number(value) : null;
+}
+
+/** Like api(), and also tells whether a long list continues on another page. */
+export async function apiPage<T>(path: string, init: RequestInit = {}): Promise<{ data: T; nextPage: number | null; total: number | null }> {
   const res = await sendAuthorized(path, init);
   const data = await res.json().catch(() => ({}));
 
@@ -108,7 +150,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, errorMsg, data as Record<string, unknown>);
   }
 
-  return data as T;
+  return { data: data as T, nextPage: numberHeader(res, "X-Next-Page"), total: numberHeader(res, "X-Total-Count") };
 }
 
 /** True when the server says the session is no longer valid (as opposed to a network hiccup). */

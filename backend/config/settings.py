@@ -6,6 +6,8 @@ import dotenv
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
+from corsheaders.defaults import default_headers
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
 
@@ -50,9 +52,11 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
-    # First, so these headers are also on the website files WhiteNoise serves
+    "config.middleware.RequestLogMiddleware",
+    # Early, so these headers are also on the website files WhiteNoise serves
     "config.middleware.SecurityHeadersMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "config.middleware.CompressApiMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     # Serves the built website (client/dist) and Django's static files straight from this server
@@ -105,14 +109,15 @@ def database_from_url(url):
         "CONN_MAX_AGE": 60,
         "CONN_HEALTH_CHECKS": True,
     }
-    options = {key: values[-1] for key, values in parse_qs(parts.query).items()}  # e.g. ?sslmode=require
+    # (PostgreSQL and MySQL both count this in seconds; without it an unreachable database hangs requests)
+    options = {"connect_timeout": 5}
+    options |= {key: values[-1] for key, values in parse_qs(parts.query).items()}  # e.g. ?sslmode=require
     if engines[parts.scheme] == "mysql":
         options = {"charset": "utf8mb4", "init_command": "SET sql_mode='STRICT_TRANS_TABLES'", **options}
     elif "." in config["HOST"] and config["HOST"] != "127.0.0.1":
         # A database reached over the internet: refuse to send customer data unencrypted
         options.setdefault("sslmode", "require")
-    if options:
-        config["OPTIONS"] = options
+    config["OPTIONS"] = options
     return config
 
 
@@ -145,6 +150,10 @@ else:
         }
     }
 
+# The database gives up on a single query after this long, so one bad query can't hold a server thread
+# forever. Only for the web server: migrations and other `manage.py` commands may take longer.
+DB_QUERY_TIMEOUT_MS = 0 if Path(sys.argv[0]).name == "manage.py" else int(os.getenv("DB_QUERY_TIMEOUT_MS", 20_000))
+
 # Custom User Model
 AUTH_USER_MODEL = "api.User"
 # Password sign-in with a lockout, also used by the Django admin site
@@ -160,6 +169,8 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 LANGUAGE_CODE = "en-us"
+# Times are stored, and sent by the API, in UTC. This zone only decides what "today" means for booking
+# dates, coupons and reports, and how times look on PDFs and in the Django admin site.
 TIME_ZONE = "Asia/Kolkata"
 USE_I18N = True
 USE_TZ = True
@@ -233,18 +244,37 @@ SECURE_CSP = {
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
+CORS_EXPOSE_HEADERS = ("X-Total-Count", "X-Next-Page", "X-Request-ID")
 
 # REST Framework Settings
-# Request limits are counted in the cache. On a live server the count is kept in the database, so all
-# worker processes share it; in memory, each worker would allow the full limit by itself.
-if not DEBUG:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
-            "LOCATION": "doorstep_cache",  # created by migration 0028
-            "OPTIONS": {"MAX_ENTRIES": 20000},
-        }
+# "default" is shared by all worker processes and servers: strict request limits, address lookups,
+# the version of the public lists. It lives in the database, or in Redis when REDIS_URL is set, which
+# is faster and takes work off the database when there is a lot of traffic.
+# "local" is each process's own memory: quick, for data where small differences don't matter.
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+LOCAL_CACHE = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "local", "OPTIONS": {"MAX_ENTRIES": 5000}}
+if REDIS_URL:
+    SHARED_CACHE = {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+        "KEY_PREFIX": "doorstep",
+        "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
     }
+elif DEBUG:
+    SHARED_CACHE = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "shared"}
+else:
+    SHARED_CACHE = {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "doorstep_cache",  # created by migration 0028
+        "OPTIONS": {"MAX_ENTRIES": 20000},
+    }
+CACHES = {"default": SHARED_CACHE, "local": LOCAL_CACHE}
+
+# How long the car catalogue, packages and centers may be cached (0 = off). Changes show at once.
+PUBLIC_LIST_CACHE_SECONDS = 0 if TESTING else 300
+# Records per page in long lists (bookings, invoices, notifications)
+LIST_PAGE_SIZE = 200
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
@@ -254,16 +284,17 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ),
     "DEFAULT_THROTTLE_CLASSES": (
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
+        "api.throttles.GeneralAnonThrottle",
+        "api.throttles.GeneralUserThrottle",
     ),
-    # Generous, because a whole college or office can share one IP address. Counted per server
-    # process. Off in tests, which send far more requests than people do.
+    "EXCEPTION_HANDLER": "config.errors.api_exception_handler",
+    # Generous, because a whole college or office can share one IP address. Off in tests, which send
+    # far more requests than people do.
     "DEFAULT_THROTTLE_RATES": {
         scope: None if TESTING else rate
         for scope, rate in {
             "anon": "300/min", "user": "600/min", "sign_in": "30/min", "register": "10/min",
-            "handover_code": "30/hour", "location": "60/min",
+            "handover_code": "30/hour", "location": "60/min", "heavy": "60/min", "train": "6/min",
         }.items()
     },
     # How many proxies in front of the server add to X-Forwarded-For. Wrong values let someone fake
@@ -370,7 +401,7 @@ if not (DEBUG or TESTING):
     # HTTPS everywhere. The host's proxy terminates TLS and tells us with X-Forwarded-Proto.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = env_flag("SECURE_SSL_REDIRECT", True)
-    SECURE_REDIRECT_EXEMPT = [r"^api/health-check/$"]  # hosts check health over plain HTTP from inside
+    SECURE_REDIRECT_EXEMPT = [r"^api/health-check/$", r"^health/?$"]  # hosts check health over plain HTTP from inside
     SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", str(60 * 60 * 24 * 30)))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = False
     SESSION_COOKIE_SECURE = True
@@ -379,3 +410,56 @@ if not (DEBUG or TESTING):
     SECURE_REFERRER_POLICY = "same-origin"
     # Lets the Django admin site's forms work behind the host's HTTPS proxy
     CSRF_TRUSTED_ORIGINS = [f"https://{host.lstrip('.')}" for host in ALLOWED_HOSTS if host not in ("*", "localhost", "127.0.0.1", "testserver")]
+
+
+# ---------------------------------------------------------------------------------------------
+# Logs and error reports. A live server writes one JSON object per line to the standard output, with
+# passwords, tokens, emails and phone numbers removed (config/logs.py).
+# ---------------------------------------------------------------------------------------------
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"only_crashes": {"()": "config.logs.OnlyCrashes"}},
+    "formatters": {"json": {"()": "config.logs.JsonFormatter"}, "text": {"format": "%(levelname)s %(name)s: %(message)s"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "text" if DEBUG else "json"},
+        "none": {"class": "logging.NullHandler"},
+    },
+    "root": {"handlers": ["none" if TESTING else "console"], "level": "INFO"},
+    "loggers": {
+        # Its lines go through our handler, in our format
+        "django": {"handlers": [], "level": "INFO", "propagate": True},
+        "django.request": {"level": "ERROR", "filters": ["only_crashes"]},
+        # The development server already prints every request
+        "access": {"level": "WARNING" if DEBUG else "INFO"},
+    },
+}
+
+# Error tracking with Sentry (sentry.io): set SENTRY_DSN to get a report and an email for every
+# server error. Reports hold the place in the code, not the visitor's data.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+if SENTRY_DSN and not TESTING:
+    import logging
+
+    import sentry_sdk
+    from sentry_sdk.integrations.logging import LoggingIntegration
+
+    from .logs import scrub_error_report
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+        },
+        max_request_body_size="never",
+        max_breadcrumbs=0,
+        # Logged errors become reports; other log lines are not sent
+        integrations=[LoggingIntegration(level=None, breadcrumb_level=None, event_level=logging.ERROR)],
+        before_send=scrub_error_report,
+    )

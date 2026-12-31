@@ -1,7 +1,10 @@
+import logging
 import secrets
 from datetime import date, timedelta
+from decimal import Decimal
 from django.utils import timezone
-from django.db.models import Avg, F, Q
+from django.db.models import Avg, F, Q, Sum
+from django.db.models.functions import Coalesce, NullIf
 from django.db import IntegrityError, transaction
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
@@ -89,7 +92,7 @@ from .coupon_service import CouponError, coupon_discount, find_coupon
 from .login_security import clear_wrong_passwords, is_locked, record_wrong_password
 from .push_service import is_push_service, push_enabled
 from .session_service import clear_refresh_cookie, end_session, session_from_request, set_refresh_cookie
-from .throttles import HandoverCodeThrottle, LocationThrottle, RegisterThrottle, SignInThrottle
+from .throttles import HandoverCodeThrottle, HeavyThrottle, LocationThrottle, RegisterThrottle, SignInThrottle, TrainThrottle
 from .dispatch_service import best_driver, best_mechanic, rank_drivers, rank_mechanics
 from .geocoding_service import GeocodingError, reverse_geocode, search_address
 from .routing_service import RoutingError, driving_route
@@ -100,11 +103,21 @@ from .analytics_service import center_analytics
 from .ml_cost_model import (
     MIN_TRAINING_SAMPLES, SYNTHETIC_HISTORY_EMAIL, SYNTHETIC_MARKER, train_cost_model, training_rows,
 )
+from .audit import audit
+from .idempotency import idempotent
+from .public_cache import cached_public
+from .querysets import (
+    booking_details, catalog_brands, catalog_models, catalog_variants, invoice_details, invoices_with_details, page_of,
+    page_of_bookings, rated_centers, vehicles_with_details, with_user,
+)
 from .slot_service import PICKUP_SLOTS, SlotError, reserve_slot, slot_availability, validate_slot_choice
 
 
 # Permissions come from the app role. is_staff only controls access to the Django admin site,
 # so a staff flag on a driver or mechanic must not grant platform-wide admin powers.
+logger = logging.getLogger(__name__)
+
+
 def is_admin(user):
     return bool(user and user.is_authenticated and (user.is_superuser or user.role == UserRole.ADMIN))
 
@@ -206,7 +219,7 @@ def booking_otp_error(booking, kind, otp_code):
         **{attempts_field: F(attempts_field) + 1}
     )
     if not counted:
-        return Response({"error": "Maximum OTP verification attempts exceeded. Please request a new OTP."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "Maximum OTP verification attempts exceeded. Please request a new OTP."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
     booking.refresh_from_db(fields=[attempts_field])
 
     expires_at = getattr(booking, f"{kind}_otp_expires_at")
@@ -254,10 +267,16 @@ def complete_booking(booking):
         generate_invoice_for_booking(booking)
     except InvoiceError:
         pass  # e.g. already paid; completing the booking still succeeds
+    update_health_score(booking.vehicle)
+
+
+def update_health_score(vehicle):
+    """The score is extra information: a problem with it must not undo the work it belongs to."""
     try:
-        recalculate_car_health_score(booking.vehicle)
+        with transaction.atomic():
+            recalculate_car_health_score(vehicle)
     except Exception:
-        pass
+        logger.exception("Could not update the health score of vehicle %s", vehicle.pk)
 
 
 def as_id(value):
@@ -266,11 +285,16 @@ def as_id(value):
     return int(text) if text.isascii() and text.isdigit() and len(text) < 19 else 0
 
 
-def find_booking(pk):
-    """Looks a booking up by its numeric id or its reference (e.g. SDV-2026-000001)."""
+def find_booking(pk, lock=False):
+    """
+    Looks a booking up by its numeric id or its reference (e.g. SDV-2026-000001). A view that changes
+    the booking passes lock=True and runs in a transaction: the row stays locked until it is done, so
+    e.g. a driver's update and an admin's at the same moment can't overwrite each other.
+    """
+    bookings = ServiceBooking.objects.select_for_update() if lock else ServiceBooking.objects
     if as_id(pk):
-        return ServiceBooking.objects.filter(pk=as_id(pk)).first()
-    return ServiceBooking.objects.filter(Q(booking_reference=pk) | Q(booking_id=pk)).first()
+        return bookings.filter(pk=as_id(pk)).first()
+    return bookings.filter(Q(booking_reference=pk) | Q(booking_id=pk)).first()
 
 
 def can_view_booking(user, booking):
@@ -570,7 +594,7 @@ def password_login(request):
     if not identifier or not password:
         return Response({"error": "Enter your email (or mobile number) and password."}, status=status.HTTP_400_BAD_REQUEST)
 
-    invalid = Response({"error": "Invalid email or password."}, status=status.HTTP_400_BAD_REQUEST)
+    invalid = Response({"error": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
     user = find_user_by_identifier(identifier)
     if user is None or not user.has_password():
         # Hash anyway, so a missing account answers as slowly as a wrong password
@@ -583,6 +607,7 @@ def password_login(request):
 
     if not user.check_password(password) or not user.is_active:
         record_wrong_password(user)
+        audit("signin.failed", request, target=f"user:{user.pk}")
         return invalid
 
     clear_wrong_passwords(user)
@@ -592,6 +617,7 @@ def password_login(request):
 
     if user.role == UserRole.CUSTOMER and not hasattr(user, "customer_profile"):
         CustomerProfile.objects.create(user=user)
+    audit("signin.password", request, actor=user)
     return auth_tokens_response(user, "Signed in successfully.")
 
 
@@ -616,7 +642,7 @@ def google_login(request):
     except GoogleUnavailableError:
         return Response({"error": "Couldn't reach Google. Please try again."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     except GoogleSignInError:
-        return Response({"error": "Google sign-in failed. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "Google sign-in failed. Please try again."}, status=status.HTTP_401_UNAUTHORIZED)
 
     email = claims["email"].strip().lower()
     user = User.objects.filter(email__iexact=email).first()
@@ -660,6 +686,7 @@ def google_login(request):
     user.save(update_fields=["is_verified", "password_attempts", "password_locked_until"])
     if user.role == UserRole.CUSTOMER and not hasattr(user, "customer_profile"):
         CustomerProfile.objects.create(user=user)
+    audit("signin.google", request, actor=user)
     return auth_tokens_response(user, "Signed in successfully.", google=True)
 
 
@@ -696,12 +723,14 @@ def change_password(request):
     user.set_password(new_password)
     user.save(update_fields=["password"])
     clear_wrong_passwords(user)
+    audit("password.changed", request)
     # All tokens made with the old password are now refused, so this browser gets new ones
     return auth_tokens_response(user, "Password updated.")
 
 
 @api_view(["POST", "DELETE"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def my_avatar(request):
     """
     POST   /api/auth/avatar/  multipart "photo" -> sets the profile photo (any phone photo)
@@ -755,12 +784,11 @@ def me(request):
 @permission_classes([AllowAny])
 def car_brand_list_create(request):
     if request.method == "GET":
-        qs = CarBrand.objects.filter(is_active=True)
+        qs = catalog_brands().filter(is_active=True)
         search = request.query_params.get("search", "").strip()
         if search:
-            qs = qs.filter(name__icontains=search)
-        serializer = CarBrandSerializer(qs, many=True)
-        return Response(serializer.data)
+            return Response(CarBrandSerializer(qs.filter(name__icontains=search), many=True).data)
+        return Response(cached_public("brands", lambda: CarBrandSerializer(qs, many=True).data))
 
     elif request.method == "POST":
         if not is_admin(request.user):
@@ -806,7 +834,7 @@ def car_brand_models(request, pk):
     except CarBrand.DoesNotExist:
         return Response({"error": "Car brand not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    models = CarModel.objects.filter(brand=brand, is_active=True)
+    models = catalog_models().filter(brand=brand, is_active=True)
     search = request.query_params.get("search", "").strip()
     if search:
         models = models.filter(name__icontains=search)
@@ -817,14 +845,16 @@ def car_brand_models(request, pk):
 @permission_classes([AllowAny])
 def car_model_list_create(request):
     if request.method == "GET":
-        qs = CarModel.objects.filter(is_active=True)
+        qs = catalog_models().filter(is_active=True)
         brand_id = request.query_params.get("brand")
         if brand_id:
             qs = qs.filter(brand_id=as_id(brand_id))
         search = request.query_params.get("search", "").strip()
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(brand__name__icontains=search))
-        return Response(CarModelSerializer(qs, many=True).data)
+        if search or brand_id:
+            return Response(CarModelSerializer(qs, many=True).data)
+        return Response(cached_public("models", lambda: CarModelSerializer(qs, many=True).data))
 
     elif request.method == "POST":
         if not is_admin(request.user):
@@ -870,7 +900,7 @@ def car_model_variants(request, pk):
     except CarModel.DoesNotExist:
         return Response({"error": "Car model not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    variants = CarVariant.objects.filter(model=model_obj, is_active=True)
+    variants = catalog_variants().filter(model=model_obj, is_active=True)
     search = request.query_params.get("search", "").strip()
     if search:
         variants = variants.filter(name__icontains=search)
@@ -881,14 +911,16 @@ def car_model_variants(request, pk):
 @permission_classes([AllowAny])
 def car_variant_list_create(request):
     if request.method == "GET":
-        qs = CarVariant.objects.filter(is_active=True)
+        qs = catalog_variants().filter(is_active=True)
         model_id = request.query_params.get("model")
         if model_id:
             qs = qs.filter(model_id=as_id(model_id))
         search = request.query_params.get("search", "").strip()
         if search:
             qs = qs.filter(name__icontains=search)
-        return Response(CarVariantSerializer(qs, many=True).data)
+        if search or model_id:
+            return Response(CarVariantSerializer(qs, many=True).data)
+        return Response(cached_public("variants", lambda: CarVariantSerializer(qs, many=True).data))
 
     elif request.method == "POST":
         if not is_admin(request.user):
@@ -938,8 +970,8 @@ def vehicle_list_create(request):
             qs = Vehicle.objects.all()
         else:
             qs = Vehicle.objects.filter(customer=request.user)
-        serializer = VehicleSerializer(qs, many=True)
-        return Response(serializer.data)
+        rows, headers = page_of(request, vehicles_with_details(qs))
+        return Response(VehicleSerializer(rows, many=True).data, headers=headers)
 
     elif request.method == "POST":
         serializer = VehicleSerializer(data=request.data, context={"request": request})
@@ -971,13 +1003,14 @@ def vehicle_detail(request, pk):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     elif request.method == "DELETE":
-        # Deleting a vehicle cascades to its bookings, invoices and payments, so keep that history.
+        # A car with service history stays in the owner's list
         if vehicle.bookings.exclude(status=BookingStatus.CANCELLED).exists():
             return Response(
                 {"error": "This vehicle has service bookings and invoices on record, so it cannot be deleted."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        vehicle.delete()
+        vehicle.soft_delete()
+        audit("vehicle.deleted", request, target=f"vehicle:{vehicle.pk}")
         return Response({"message": "Vehicle deleted successfully."}, status=status.HTTP_200_OK)
 
 
@@ -992,8 +1025,7 @@ def service_type_list(request):
     GET /api/service-types/ -> List active service types
     """
     qs = ServiceType.objects.filter(active=True)
-    serializer = ServiceTypeSerializer(qs, many=True)
-    return Response(serializer.data)
+    return Response(cached_public("service-types", lambda: ServiceTypeSerializer(qs, many=True).data))
 
 
 @api_view(["GET"])
@@ -1002,9 +1034,8 @@ def service_center_list(request):
     """
     GET /api/service-centers/ -> List active service centers
     """
-    qs = ServiceCenter.objects.filter(is_active=True)
-    serializer = ServiceCenterSerializer(qs, many=True)
-    return Response(serializer.data)
+    qs = rated_centers().filter(is_active=True)
+    return Response(cached_public("service-centers", lambda: ServiceCenterSerializer(qs, many=True).data))
 
 
 @api_view(["GET"])
@@ -1072,6 +1103,7 @@ def coupon_check(request):
 
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
+@idempotent
 def booking_list_create(request):
     """
     GET /api/bookings/ -> List authenticated customer's bookings (or all for admin/staff)
@@ -1079,11 +1111,11 @@ def booking_list_create(request):
     """
     if request.method == "GET":
         if is_admin(request.user):
-            qs = ServiceBooking.objects.exclude(customer_notes__startswith=SYNTHETIC_MARKER).order_by("-created_at")
+            qs = ServiceBooking.objects.exclude(customer_notes__startswith=SYNTHETIC_MARKER)
         else:
-            qs = ServiceBooking.objects.filter(customer=request.user).order_by("-created_at")
-        serializer = ServiceBookingSerializer(qs, many=True)
-        return Response(serializer.data)
+            qs = ServiceBooking.objects.filter(customer=request.user)
+        rows, headers = page_of_bookings(request, qs)
+        return Response(ServiceBookingSerializer(rows, many=True).data, headers=headers)
 
     elif request.method == "POST":
         serializer = ServiceBookingSerializer(data=request.data, context={"request": request})
@@ -1243,7 +1275,8 @@ def booking_detail(request, pk):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        booking.delete()
+        booking.soft_delete()
+        audit("booking.deleted", request, target=f"booking:{booking.booking_reference}", status=booking.status)
         return Response({"message": "Booking deleted successfully."}, status=status.HTTP_200_OK)
 
 
@@ -1353,10 +1386,8 @@ def service_center_bookings_list(request):
     if error:
         return error
 
-    qs = ServiceBooking.objects.exclude(customer_notes__startswith=SYNTHETIC_MARKER).order_by("-created_at")
-
-    serializer = ServiceBookingSerializer(qs, many=True)
-    return Response(serializer.data)
+    rows, headers = page_of_bookings(request, ServiceBooking.objects.exclude(customer_notes__startswith=SYNTHETIC_MARKER))
+    return Response(ServiceBookingSerializer(rows, many=True).data, headers=headers)
 
 
 def assign_driver(booking, driver):
@@ -1395,6 +1426,7 @@ def auto_assign_staff(booking):
 
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def service_center_booking_update(request, pk):
     """
     PATCH /api/service-center/bookings/<id>/
@@ -1404,7 +1436,7 @@ def service_center_booking_update(request, pk):
     if error:
         return error
 
-    booking = find_booking(pk)
+    booking = find_booking(pk, lock=True)
 
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -1481,6 +1513,7 @@ def service_center_staff_suggestions(request, pk):
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def service_center_analytics(request):
     """
     GET /api/service-center/analytics/?months=6
@@ -1587,6 +1620,7 @@ def staff_list_create(request):
             employee_type=Employee.EmployeeType.VALET if data["role"] == UserRole.DRIVER else Employee.EmployeeType.MECHANIC,
             speciality=data.get("speciality", ""),
         )
+    audit("staff.created", request, target=f"user:{user.pk}", role=user.role)
     return Response(_staff_row(user), status=status.HTTP_201_CREATED)
 
 
@@ -1624,17 +1658,19 @@ def driver_pickups_list(request):
     if is_admin(request.user):
         qs = ServiceBooking.objects.exclude(status=BookingStatus.CANCELLED).exclude(
             customer_notes__startswith=SYNTHETIC_MARKER
-        ).order_by("-created_at")
+        )
     else:
         qs = ServiceBooking.objects.filter(assigned_driver=request.user).exclude(
             status=BookingStatus.CANCELLED
-        ).order_by("-created_at")
+        )
 
-    return Response(staff_booking_data(request.user, qs, many=True))
+    rows, headers = page_of_bookings(request, qs)
+    return Response(staff_booking_data(request.user, rows, many=True), headers=headers)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def driver_pickup_status_update(request, pk):
     """
     POST /api/driver/pickups/<id>/status/
@@ -1643,7 +1679,7 @@ def driver_pickup_status_update(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1682,6 +1718,7 @@ def driver_pickup_status_update(request, pk):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([HandoverCodeThrottle])
+@transaction.atomic
 def driver_request_handover_otp(request, pk):
     """
     POST /api/driver/pickups/<id>/handover-otp/request/
@@ -1690,7 +1727,7 @@ def driver_request_handover_otp(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1703,6 +1740,7 @@ def driver_request_handover_otp(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def driver_verify_handover_otp(request, pk):
     """
     POST /api/driver/pickups/<id>/handover-otp/verify/
@@ -1711,7 +1749,7 @@ def driver_verify_handover_otp(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1746,6 +1784,7 @@ def driver_verify_handover_otp(request, pk):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 @throttle_classes([HandoverCodeThrottle])
+@transaction.atomic
 def driver_request_delivery_otp(request, pk):
     """
     POST /api/driver/pickups/<id>/delivery-otp/request/
@@ -1754,7 +1793,7 @@ def driver_request_delivery_otp(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1767,6 +1806,7 @@ def driver_request_delivery_otp(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def driver_verify_delivery_otp(request, pk):
     """
     POST /api/driver/pickups/<id>/delivery-otp/verify/
@@ -1775,7 +1815,7 @@ def driver_verify_delivery_otp(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1808,6 +1848,7 @@ def driver_verify_delivery_otp(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def driver_upload_condition_photo(request, pk):
     """
     POST /api/driver/pickups/<id>/condition-photos/  (multipart: file, angle, notes)
@@ -1833,6 +1874,7 @@ def driver_upload_condition_photo(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def driver_plate_check(request, pk):
     """
     POST /api/driver/pickups/<id>/plate-check/  {"ocr_text": "KA 01 AB 1234"}
@@ -1842,7 +1884,7 @@ def driver_plate_check(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1864,6 +1906,7 @@ MAX_ODOMETER_KM = 2_000_000
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def driver_record_odometer(request, pk):
     """
     POST /api/driver/pickups/<id>/odometer/  {"reading_km": 45210}
@@ -1872,7 +1915,7 @@ def driver_record_odometer(request, pk):
     if not (is_driver(request.user) or is_admin(request.user)):
         return Response({"error": "Driver permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1984,17 +2027,19 @@ def mechanic_jobs_list(request):
     if is_admin(request.user):
         qs = ServiceBooking.objects.exclude(status=BookingStatus.CANCELLED).exclude(
             customer_notes__startswith=SYNTHETIC_MARKER
-        ).order_by("-created_at")
+        )
     else:
         qs = ServiceBooking.objects.filter(assigned_mechanic=request.user).exclude(
             status=BookingStatus.CANCELLED
-        ).order_by("-created_at")
+        )
 
-    return Response(staff_booking_data(request.user, qs, many=True))
+    rows, headers = page_of_bookings(request, qs)
+    return Response(staff_booking_data(request.user, rows, many=True), headers=headers)
 
 
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def mechanic_job_status_update(request, pk):
     """
     PATCH /api/mechanic/jobs/<id>/status/
@@ -2003,7 +2048,7 @@ def mechanic_job_status_update(request, pk):
     if not (is_mechanic(request.user) or is_admin(request.user)):
         return Response({"error": "Mechanic permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
-    booking = ServiceBooking.objects.filter(pk=pk).first()
+    booking = find_booking(pk, lock=True)
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2057,16 +2102,14 @@ def create_service_inspection(request):
     serializer = ServiceInspectionSerializer(data=request.data)
     if serializer.is_valid():
         inspection = serializer.save(mechanic=request.user, booking=booking)
-        try:
-            recalculate_car_health_score(booking.vehicle)
-        except Exception:
-            pass
+        update_health_score(booking.vehicle)
         return Response(ServiceInspectionSerializer(inspection).data, status=status.HTTP_201_CREATED)
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def upload_repair_evidence(request):
     """
     POST /api/repair-evidence/
@@ -2092,6 +2135,8 @@ def upload_repair_evidence(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@idempotent
+@transaction.atomic
 def create_repair_request(request):
     """
     POST /api/repair-requests/
@@ -2102,7 +2147,7 @@ def create_repair_request(request):
         return Response({"error": "Mechanic permissions required."}, status=status.HTTP_403_FORBIDDEN)
 
     booking_id = request.data.get("booking") or request.data.get("booking_id")
-    booking = ServiceBooking.objects.filter(pk=as_id(booking_id)).first()
+    booking = find_booking(as_id(booking_id), lock=True)
     if not booking:
         return Response({"error": "Valid booking ID is required."}, status=status.HTTP_400_BAD_REQUEST)
     error = mechanic_job_error(request.user, booking)
@@ -2150,12 +2195,13 @@ def customer_booking_tracking_detail(request, pk):
     if booking.customer != request.user and not is_admin(request.user):
         return Response({"error": "Unauthorized access to booking tracking."}, status=status.HTTP_403_FORBIDDEN)
 
-    latest_location = DriverLocation.objects.filter(booking=booking).first()
+    booking = booking_details(booking.pk)
     # Recent GPS trail, oldest first, for drawing the driver's route on the map
-    recent_route = list(DriverLocation.objects.filter(booking=booking)[:50])[::-1]
-    inspections = ServiceInspection.objects.filter(booking=booking)
-    evidence_items = RepairEvidence.objects.filter(booking=booking)
-    repair_requests = RepairRequest.objects.filter(booking=booking)
+    recent_route = list(with_user(DriverLocation.objects.filter(booking=booking), "driver")[:50])[::-1]
+    latest_location = recent_route[-1] if recent_route else None
+    inspections = with_user(ServiceInspection.objects.filter(booking=booking), "mechanic")
+    evidence_items = with_user(RepairEvidence.objects.filter(booking=booking), "mechanic")
+    repair_requests = with_user(RepairRequest.objects.filter(booking=booking), "mechanic")
 
     return Response({
         "booking": ServiceBookingSerializer(booking).data,
@@ -2181,6 +2227,9 @@ def customer_approve_repair_request(request, pk):
     POST /api/repair-requests/<id>/approve/
     Customer approves an additional repair request.
     """
+    asked = RepairRequest.objects.filter(pk=pk).only("booking_id").first()
+    if asked:
+        find_booking(asked.booking_id, lock=True)
     repair_req = RepairRequest.objects.select_for_update().filter(pk=pk).first()  # one answer only
     if not repair_req:
         return Response({"error": "Repair request not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -2227,6 +2276,9 @@ def customer_reject_repair_request(request, pk):
     POST /api/repair-requests/<id>/reject/
     Customer rejects an additional repair request.
     """
+    asked = RepairRequest.objects.filter(pk=pk).only("booking_id").first()
+    if asked:
+        find_booking(asked.booking_id, lock=True)
     repair_req = RepairRequest.objects.select_for_update().filter(pk=pk).first()  # one answer only
     if not repair_req:
         return Response({"error": "Repair request not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -2270,6 +2322,7 @@ def customer_reject_repair_request(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def repair_cost_estimate(request):
     """
     POST /api/repair-cost/estimate/
@@ -2345,8 +2398,8 @@ def invoices_list(request):
     else:
         return Response({"error": "Unauthorized to view invoices."}, status=status.HTTP_403_FORBIDDEN)
 
-    serializer = InvoiceSerializer(qs.order_by("-created_at"), many=True)
-    return Response(serializer.data)
+    rows, headers = page_of(request, invoices_with_details(qs))
+    return Response(InvoiceSerializer(rows, many=True).data, headers=headers)
 
 
 @api_view(["GET"])
@@ -2363,8 +2416,7 @@ def invoice_detail(request, pk):
     if not can_view_invoice(request.user, invoice):
         return Response({"error": "Unauthorized access to invoice."}, status=status.HTTP_403_FORBIDDEN)
 
-    serializer = InvoiceSerializer(invoice)
-    return Response(serializer.data)
+    return Response(InvoiceSerializer(invoice_details(invoice.pk)).data)
 
 
 def find_invoice(pk):
@@ -2379,6 +2431,7 @@ def can_view_invoice(user, invoice):
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
 def invoice_pdf(request, pk):
     """GET /api/invoices/<id>/pdf/ -> downloadable PDF with a verification QR code"""
     invoice = find_invoice(pk)
@@ -2418,6 +2471,7 @@ def invoice_verify(request, token):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@idempotent
 def invoice_pay(request, pk):
     """
     POST /api/invoices/<id>/pay/
@@ -2453,6 +2507,7 @@ def payment_refund(request, pk):
     except PaymentError as exc:
         return Response({"error": exc.message}, status=exc.status_code)
     payment.invoice.refresh_from_db()
+    audit("payment.refunded", request, target=f"payment:{payment.pk}", amount=str(payment.amount))
     return Response({"payment": PaymentSerializer(payment).data, "invoice": InvoiceSerializer(payment.invoice).data})
 
 
@@ -2531,13 +2586,14 @@ def push_subscription(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def booking_generate_invoice(request, pk):
     """
     POST /api/bookings/<id>/generate-invoice/
     Generates or recalculates the itemized invoice for a completed booking.
     Only admins may do this.
     """
-    booking = find_booking(pk)
+    booking = find_booking(pk, lock=True)
 
     if not booking:
         return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -2662,9 +2718,8 @@ def notifications_list(request):
     GET /api/notifications/
     List authenticated user's notifications.
     """
-    notifications = Notification.objects.filter(user=request.user).order_by("-created_at")
-    serializer = NotificationSerializer(notifications, many=True)
-    return Response(serializer.data)
+    rows, headers = page_of(request, Notification.objects.filter(user=request.user).select_related("booking"))
+    return Response(NotificationSerializer(rows, many=True).data, headers=headers)
 
 
 @api_view(["PATCH", "POST"])
@@ -2731,7 +2786,7 @@ def admin_dashboard_stats(request):
 
     # Revenue counts only paid invoices; unpaid invoice totals are reported separately.
     def invoice_sum(qs):
-        return sum((float(inv.grand_total or inv.total_amount or 0) for inv in qs), 0.0)
+        return float(qs.aggregate(total=Sum(Coalesce(NullIf("grand_total", Decimal(0)), "total_amount")))["total"] or 0)
 
     total_revenue = invoice_sum(Invoice.objects.filter(payment_status=Invoice.PaymentStatus.PAID))
     outstanding_amount = invoice_sum(
@@ -2789,6 +2844,7 @@ def admin_cost_model(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@throttle_classes([TrainThrottle])
 def admin_train_cost_model(request):
     """POST /api/admin/cost-model/train/ -> retrain on all completed, approved repairs"""
     if not is_admin(request.user):

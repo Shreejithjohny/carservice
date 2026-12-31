@@ -1,7 +1,9 @@
+from datetime import timezone as dt_timezone
 import re
 import uuid
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models
 from django.db.models import Avg, Count
 from django.utils import timezone
 from rest_framework import serializers
@@ -34,7 +36,18 @@ from .ml_cost_model import SYNTHETIC_MARKER
 from .otp_service import normalize_phone_number
 
 
-class UserSerializer(serializers.ModelSerializer):
+class UtcDateTimeField(serializers.DateTimeField):
+    """Every time in the API is UTC ("...Z"); the website shows it in the visitor's own time zone."""
+
+    def __init__(self, **kwargs):
+        super().__init__(default_timezone=dt_timezone.utc, **kwargs)
+
+
+class ModelSerializer(serializers.ModelSerializer):
+    serializer_field_mapping = {**serializers.ModelSerializer.serializer_field_mapping, models.DateTimeField: UtcDateTimeField}
+
+
+class UserSerializer(ModelSerializer):
     name = serializers.SerializerMethodField()
     has_password = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()
@@ -117,7 +130,7 @@ class StaffCreateSerializer(PasswordRegisterSerializer):
         return value
 
 
-class CarVariantSerializer(serializers.ModelSerializer):
+class CarVariantSerializer(ModelSerializer):
     model_name = serializers.CharField(source="model.name", read_only=True)
     brand_name = serializers.CharField(source="model.brand.name", read_only=True)
 
@@ -138,9 +151,13 @@ class CarVariantSerializer(serializers.ModelSerializer):
         ]
 
 
-class CarModelSerializer(serializers.ModelSerializer):
+class CarModelSerializer(ModelSerializer):
     brand_name = serializers.CharField(source="brand.name", read_only=True)
-    variants_count = serializers.IntegerField(source="variants.count", read_only=True)
+    variants_count = serializers.SerializerMethodField()
+
+    def get_variants_count(self, obj):
+        total = getattr(obj, "variants_total", None)  # counted with the list (api/querysets.py)
+        return obj.variants.count() if total is None else total
 
     class Meta:
         model = CarModel
@@ -157,8 +174,12 @@ class CarModelSerializer(serializers.ModelSerializer):
         ]
 
 
-class CarBrandSerializer(serializers.ModelSerializer):
-    models_count = serializers.IntegerField(source="models.count", read_only=True)
+class CarBrandSerializer(ModelSerializer):
+    models_count = serializers.SerializerMethodField()
+
+    def get_models_count(self, obj):
+        total = getattr(obj, "models_total", None)  # counted with the list (api/querysets.py)
+        return obj.models.count() if total is None else total
 
     class Meta:
         model = CarBrand
@@ -174,7 +195,7 @@ class CarBrandSerializer(serializers.ModelSerializer):
         ]
 
 
-class VehicleSerializer(serializers.ModelSerializer):
+class VehicleSerializer(ModelSerializer):
     customer_email = serializers.CharField(source="customer.email", read_only=True)
     car_brand_details = CarBrandSerializer(source="car_brand", read_only=True)
     car_model_details = CarModelSerializer(source="car_model", read_only=True)
@@ -252,7 +273,7 @@ class VehicleSerializer(serializers.ModelSerializer):
         return val
 
 
-class ServiceTypeSerializer(serializers.ModelSerializer):
+class ServiceTypeSerializer(ModelSerializer):
     class Meta:
         model = ServiceType
         fields = [
@@ -267,11 +288,13 @@ class ServiceTypeSerializer(serializers.ModelSerializer):
         ]
 
 
-class ServiceCenterSerializer(serializers.ModelSerializer):
+class ServiceCenterSerializer(ModelSerializer):
     review_count = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
 
     def _ratings(self, obj):
+        if hasattr(obj, "rating_count"):  # counted with the list (api/querysets.py)
+            return {"n": obj.rating_count, "avg": obj.rating_average}
         if not hasattr(obj, "_rating_stats"):
             obj._rating_stats = obj.reviews.aggregate(n=Count("id"), avg=Avg("center_rating"))
         return obj._rating_stats
@@ -311,7 +334,7 @@ def valid_contact_phone(value):
     return phone
 
 
-class ServiceBookingSerializer(serializers.ModelSerializer):
+class ServiceBookingSerializer(ModelSerializer):
     customer_email = serializers.CharField(source="customer.email", read_only=True)
     customer_phone = serializers.SerializerMethodField()
     coupon_code = serializers.CharField(source="coupon.code", read_only=True, default="")
@@ -324,7 +347,8 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
     has_review = serializers.SerializerMethodField()
 
     def get_has_review(self, obj):
-        return ServiceReview.objects.filter(booking_id=obj.pk).exists()
+        known = getattr(obj, "review_exists", None)  # loaded with the list (api/querysets.py)
+        return ServiceReview.objects.filter(booking_id=obj.pk).exists() if known is None else known
 
     def get_customer_phone(self, obj):
         # The number confirmed for this booking, else the one on the customer's profile
@@ -440,7 +464,7 @@ class StaffBookingSerializer(ServiceBookingSerializer):
         return data
 
 
-class DriverLocationSerializer(serializers.ModelSerializer):
+class DriverLocationSerializer(ModelSerializer):
     driver_email = serializers.CharField(source="driver.email", read_only=True)
 
     class Meta:
@@ -453,7 +477,7 @@ class DriverLocationSerializer(serializers.ModelSerializer):
 MAX_REPAIR_COST = 1_000_000
 
 
-class ServiceInspectionSerializer(serializers.ModelSerializer):
+class ServiceInspectionSerializer(ModelSerializer):
     mechanic_name = serializers.CharField(source="mechanic.get_full_name", read_only=True)
 
     class Meta:
@@ -513,7 +537,7 @@ def _evidence_content_matches(upload, content_type: str) -> bool:
         upload.seek(0)
 
 
-class RepairEvidenceSerializer(serializers.ModelSerializer):
+class RepairEvidenceSerializer(ModelSerializer):
     mechanic_name = serializers.CharField(source="mechanic.get_full_name", read_only=True)
 
     class Meta:
@@ -570,7 +594,7 @@ def checked_photo(upload):
     return upload
 
 
-class VehicleConditionPhotoSerializer(serializers.ModelSerializer):
+class VehicleConditionPhotoSerializer(ModelSerializer):
     uploaded_by_name = serializers.CharField(source="uploaded_by.get_full_name", read_only=True)
 
     class Meta:
@@ -582,7 +606,7 @@ class VehicleConditionPhotoSerializer(serializers.ModelSerializer):
         return checked_photo(upload)
 
 
-class RepairRequestSerializer(serializers.ModelSerializer):
+class RepairRequestSerializer(ModelSerializer):
     mechanic_name = serializers.CharField(source="mechanic.get_full_name", read_only=True)
 
     class Meta:
@@ -624,7 +648,7 @@ class RepairCostEstimateInputSerializer(serializers.Serializer):
     )
 
 
-class RepairCostEstimateSerializer(serializers.ModelSerializer):
+class RepairCostEstimateSerializer(ModelSerializer):
     class Meta:
         model = RepairCostEstimate
         fields = [
@@ -645,7 +669,7 @@ class RepairCostEstimateSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at"]
 
 
-class InvoiceItemSerializer(serializers.ModelSerializer):
+class InvoiceItemSerializer(ModelSerializer):
     class Meta:
         model = InvoiceItem
         fields = [
@@ -658,7 +682,7 @@ class InvoiceItemSerializer(serializers.ModelSerializer):
         ]
 
 
-class PaymentSerializer(serializers.ModelSerializer):
+class PaymentSerializer(ModelSerializer):
     class Meta:
         model = Payment
         fields = [
@@ -678,7 +702,7 @@ class PaymentSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class InvoiceSerializer(serializers.ModelSerializer):
+class InvoiceSerializer(ModelSerializer):
     items = InvoiceItemSerializer(many=True, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
     booking_reference = serializers.CharField(source="booking.booking_reference", read_only=True)
@@ -730,7 +754,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         return ""
 
 
-class CarHealthScoreSerializer(serializers.ModelSerializer):
+class CarHealthScoreSerializer(ModelSerializer):
     vehicle_details = VehicleSerializer(source="vehicle", read_only=True)
 
     class Meta:
@@ -753,7 +777,7 @@ class CarHealthScoreSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "calculated_at"]
 
 
-class ServiceReviewSerializer(serializers.ModelSerializer):
+class ServiceReviewSerializer(ModelSerializer):
     reviewer = serializers.SerializerMethodField()
     booking_reference = serializers.CharField(source="booking.booking_reference", read_only=True)
 
@@ -780,7 +804,7 @@ class PublicReviewSerializer(ServiceReviewSerializer):
         fields = ["id", "reviewer", "center_rating", "driver_rating", "comment", "created_at"]
 
 
-class NotificationSerializer(serializers.ModelSerializer):
+class NotificationSerializer(ModelSerializer):
     type = serializers.CharField(source="notification_type", read_only=True)
     body = serializers.CharField(source="message", read_only=True)
     read = serializers.BooleanField(source="is_read", read_only=True)

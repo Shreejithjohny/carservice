@@ -8,6 +8,7 @@ from django.contrib.auth.backends import ModelBackend
 from django.db import transaction
 from django.utils import timezone
 
+from .audit import audit
 from .models import User
 
 MAX_PASSWORD_ATTEMPTS = 5
@@ -26,6 +27,7 @@ def record_wrong_password(user) -> None:
         if row.password_attempts >= MAX_PASSWORD_ATTEMPTS:
             row.password_attempts = 0
             row.password_locked_until = timezone.now() + timedelta(minutes=PASSWORD_LOCK_MINUTES)
+            audit("signin.locked", target=f"user:{user.pk}")
         row.save(update_fields=["password_attempts", "password_locked_until"])
     user.password_attempts, user.password_locked_until = row.password_attempts, row.password_locked_until
 

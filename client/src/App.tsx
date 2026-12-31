@@ -1,37 +1,41 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Landing } from "./pages/Landing";
-import { Login } from "./pages/Login";
-import { Register } from "./pages/Register";
-import { Dashboard } from "./pages/Dashboard";
-import { Vehicles } from "./pages/Vehicles";
-import { Book } from "./pages/Book";
-import { History, Track } from "./pages/Track";
-import { Estimate } from "./pages/Estimate";
-import { Health } from "./pages/Health";
-import { RepairApproval } from "./pages/RepairApproval";
-import { Notifications } from "./pages/Notifications";
-import { AdminHome } from "./pages/Admin";
-import { AdminCatalog } from "./pages/AdminCatalog";
-import { ServiceCenterDashboard } from "./pages/ServiceCenterDashboard";
-import { DriverDashboard } from "./pages/DriverDashboard";
-import { MechanicDashboard } from "./pages/MechanicDashboard";
-import { Invoices } from "./pages/Invoices";
-import { VerifyInvoice } from "./pages/VerifyInvoice";
-import { Analytics } from "./pages/Analytics";
-import { Staff } from "./pages/Staff";
-import { ForgotPassword } from "./pages/ForgotPassword";
-import { Legal } from "./pages/Legal";
 import { Guard } from "./layouts/Guard";
 import { AppShell } from "./layouts/AppShell";
+import { Skeleton } from "./components/States";
+
+// Each page is downloaded when it is first opened, so the first visit stays small
+const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
+const Register = lazy(() => import("./pages/Register").then((m) => ({ default: m.Register })));
+const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
+const Vehicles = lazy(() => import("./pages/Vehicles").then((m) => ({ default: m.Vehicles })));
+const Book = lazy(() => import("./pages/Book").then((m) => ({ default: m.Book })));
+const History = lazy(() => import("./pages/Track").then((m) => ({ default: m.History })));
+const Track = lazy(() => import("./pages/Track").then((m) => ({ default: m.Track })));
+const Estimate = lazy(() => import("./pages/Estimate").then((m) => ({ default: m.Estimate })));
+const Health = lazy(() => import("./pages/Health").then((m) => ({ default: m.Health })));
+const RepairApproval = lazy(() => import("./pages/RepairApproval").then((m) => ({ default: m.RepairApproval })));
+const Notifications = lazy(() => import("./pages/Notifications").then((m) => ({ default: m.Notifications })));
+const AdminHome = lazy(() => import("./pages/Admin").then((m) => ({ default: m.AdminHome })));
+const AdminCatalog = lazy(() => import("./pages/AdminCatalog").then((m) => ({ default: m.AdminCatalog })));
+const ServiceCenterDashboard = lazy(() => import("./pages/ServiceCenterDashboard").then((m) => ({ default: m.ServiceCenterDashboard })));
+const DriverDashboard = lazy(() => import("./pages/DriverDashboard").then((m) => ({ default: m.DriverDashboard })));
+const MechanicDashboard = lazy(() => import("./pages/MechanicDashboard").then((m) => ({ default: m.MechanicDashboard })));
+const Invoices = lazy(() => import("./pages/Invoices").then((m) => ({ default: m.Invoices })));
+const VerifyInvoice = lazy(() => import("./pages/VerifyInvoice").then((m) => ({ default: m.VerifyInvoice })));
+const Analytics = lazy(() => import("./pages/Analytics").then((m) => ({ default: m.Analytics })));
+const Staff = lazy(() => import("./pages/Staff").then((m) => ({ default: m.Staff })));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword").then((m) => ({ default: m.ForgotPassword })));
+const Legal = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Legal })));
 
 function Fade({ children }: Readonly<{ children: ReactNode }>) {
   const loc = useLocation();
   return (
     <AnimatePresence mode="wait">
       <motion.div key={loc.pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-        {children}
+        <Suspense fallback={<Skeleton className="h-64" />}>{children}</Suspense>
       </motion.div>
     </AnimatePresence>
   );
@@ -54,64 +58,66 @@ function OldManagerLink() {
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/" element={<Landing />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/login/:slug" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/verify/:token" element={<VerifyInvoice />} />
-      <Route path="/privacy" element={<Legal page="privacy" />} />
-      <Route path="/terms" element={<Legal page="terms" />} />
-      <Route path="/refunds" element={<Legal page="refunds" />} />
-      <Route path="/contact" element={<Legal page="contact" />} />
+    <Suspense fallback={<Skeleton className="m-6 h-64" />}>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/login/:slug" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/verify/:token" element={<VerifyInvoice />} />
+        <Route path="/privacy" element={<Legal page="privacy" />} />
+        <Route path="/terms" element={<Legal page="terms" />} />
+        <Route path="/refunds" element={<Legal page="refunds" />} />
+        <Route path="/contact" element={<Legal page="contact" />} />
 
-      {/* Protected Customer Routes */}
-      <Route element={<Guard roles={["customer"]} />}>
-        <Route path="/app" element={<AppShell />}>
-          <Route index element={<Fade><Dashboard /></Fade>} />
-          <Route path="vehicles" element={<Fade><Vehicles /></Fade>} />
-          <Route path="book" element={<Fade><Book /></Fade>} />
-          <Route path="track" element={<Fade><Track /></Fade>} />
-          <Route path="history" element={<Fade><History /></Fade>} />
-          <Route path="estimate" element={<Fade><Estimate /></Fade>} />
-          <Route path="health" element={<Fade><Health /></Fade>} />
-          <Route path="approvals" element={<Fade><RepairApproval /></Fade>} />
-          <Route path="notifications" element={<Fade><Notifications /></Fade>} />
-          <Route path="invoices" element={<Fade><Invoices /></Fade>} />
+        {/* Protected Customer Routes */}
+        <Route element={<Guard roles={["customer"]} />}>
+          <Route path="/app" element={<AppShell />}>
+            <Route index element={<Fade><Dashboard /></Fade>} />
+            <Route path="vehicles" element={<Fade><Vehicles /></Fade>} />
+            <Route path="book" element={<Fade><Book /></Fade>} />
+            <Route path="track" element={<Fade><Track /></Fade>} />
+            <Route path="history" element={<Fade><History /></Fade>} />
+            <Route path="estimate" element={<Fade><Estimate /></Fade>} />
+            <Route path="health" element={<Fade><Health /></Fade>} />
+            <Route path="approvals" element={<Fade><RepairApproval /></Fade>} />
+            <Route path="notifications" element={<Fade><Notifications /></Fade>} />
+            <Route path="invoices" element={<Fade><Invoices /></Fade>} />
+          </Route>
         </Route>
-      </Route>
 
-      {/* Protected Admin Routes */}
-      <Route element={<Guard roles={["admin"]} />}>
-        <Route path="/admin" element={<AppShell />}>
-          <Route index element={<Fade><AdminHome /></Fade>} />
-          <Route path="catalog" element={<Fade><AdminCatalog /></Fade>} />
-          <Route path="analytics" element={<Fade><Analytics /></Fade>} />
-          <Route path="staff" element={<Fade><Staff /></Fade>} />
-          <Route path="bookings" element={<Fade><ServiceCenterDashboard /></Fade>} />
-          <Route path="invoices" element={<Fade><Invoices /></Fade>} />
+        {/* Protected Admin Routes */}
+        <Route element={<Guard roles={["admin"]} />}>
+          <Route path="/admin" element={<AppShell />}>
+            <Route index element={<Fade><AdminHome /></Fade>} />
+            <Route path="catalog" element={<Fade><AdminCatalog /></Fade>} />
+            <Route path="analytics" element={<Fade><Analytics /></Fade>} />
+            <Route path="staff" element={<Fade><Staff /></Fade>} />
+            <Route path="bookings" element={<Fade><ServiceCenterDashboard /></Fade>} />
+            <Route path="invoices" element={<Fade><Invoices /></Fade>} />
+          </Route>
         </Route>
-      </Route>
 
-      {/* Protected Valet/Driver Routes */}
-      <Route element={<Guard roles={["driver"]} />}>
-        <Route path="/driver" element={<AppShell />}>
-          <Route index element={<Fade><DriverDashboard /></Fade>} />
+        {/* Protected Valet/Driver Routes */}
+        <Route element={<Guard roles={["driver"]} />}>
+          <Route path="/driver" element={<AppShell />}>
+            <Route index element={<Fade><DriverDashboard /></Fade>} />
+          </Route>
         </Route>
-      </Route>
 
-      {/* Protected Mechanic Routes */}
-      <Route element={<Guard roles={["mechanic"]} />}>
-        <Route path="/mechanic" element={<AppShell />}>
-          <Route index element={<Fade><MechanicDashboard /></Fade>} />
+        {/* Protected Mechanic Routes */}
+        <Route element={<Guard roles={["mechanic"]} />}>
+          <Route path="/mechanic" element={<AppShell />}>
+            <Route index element={<Fade><MechanicDashboard /></Fade>} />
+          </Route>
         </Route>
-      </Route>
 
-      {/* The manager area was merged into the admin area; old bookmarks land on the matching admin page */}
-      <Route path="/service-center/*" element={<OldManagerLink />} />
-      <Route path="/login/manager" element={<Navigate to="/login/admin" replace />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        {/* The manager area was merged into the admin area; old bookmarks land on the matching admin page */}
+        <Route path="/service-center/*" element={<OldManagerLink />} />
+        <Route path="/login/manager" element={<Navigate to="/login/admin" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

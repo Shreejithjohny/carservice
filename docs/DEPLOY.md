@@ -26,7 +26,8 @@ problem at once.
 | `BUSINESS_NAME`, `BUSINESS_LEGAL_NAME`, `BUSINESS_ADDRESS`, `BUSINESS_EMAIL`, `BUSINESS_PHONE`, `BUSINESS_CITY`, `BUSINESS_GSTIN` (optional) | Shown on `/privacy`, `/terms`, `/refunds` and `/contact` |
 
 Optional: `GOOGLE_CLIENT_ID`, `RAZORPAY_*`, `VAPID_*` (see `docs/AFTER_HOSTING.md`),
-`MEDIA_ROOT` (where uploaded photos are stored), `WEB_CONCURRENCY` (worker processes, default 2).
+`MEDIA_ROOT` (where uploaded photos are stored). For traffic and monitoring (`WEB_CONCURRENCY`,
+`WEB_THREADS`, `REDIS_URL`, `SENTRY_DSN`, `DB_QUERY_TIMEOUT_MS`) see section 7.
 `TRUSTED_PROXY_COUNT` (how many proxies in front of the server add to `X-Forwarded-For`, default 1; the
 sign-in limits count by visitor IP address, so check it for your host), `CSP_CONNECT_EXTRA` (extra
 addresses the website may load data from, only needed with your own `VITE_MAP_STYLE_URL`).
@@ -114,7 +115,7 @@ npm ci --prefix client && npm run build --prefix client
 cd backend && python manage.py migrate && python manage.py collectstatic --noinput
 ```
 ```bash
-cd backend && gunicorn config.wsgi --bind 0.0.0.0:8000 --workers 2
+cd backend && gunicorn config.wsgi
 ```
 
 ## 3. First start
@@ -194,6 +195,50 @@ Uploaded files are served at `/media/...` to anyone who has the exact link.
 
 ## 6. After it is online
 Follow `docs/AFTER_HOSTING.md`.
+
+## 7. Traffic, monitoring and daily jobs
+**Processes and threads.** The server handles `WEB_CONCURRENCY` x `WEB_THREADS` requests at once
+(default 2 x 4 = 8; see `backend/gunicorn.conf.py`). Each thread keeps one database connection open and
+reuses it, plus up to 2 per process for browser alerts: up to 12 connections by default. Stay below your
+database's limit, counting every server and the overlap during a deploy. With many servers, put a pooler
+such as PgBouncer (session mode) in front of the database.
+
+**Redis.** Set `REDIS_URL` (e.g. `redis://...`) once there is steady traffic or a second server. Without
+it, the shared cache is a database table, which works but adds queries.
+
+**More than one server.** Sign-ins, limits and caches don't depend on which server answers. Uploaded
+photos do: they are files on one server's disk. Move them to shared storage (such as S3) first. Also run
+`python manage.py migrate` as one separate release step then, not on every server's start.
+
+**CDN.** Put Cloudflare or similar in front of the site. `/assets/*` files have a new name in every
+version and may be cached forever (the server says so); they are also stored compressed (gzip and
+Brotli). Don't let the CDN cache `/api/*`. A CDN is one more proxy: raise `TRUSTED_PROXY_COUNT` by one, or
+all visitors share a few addresses and hit the sign-in limits together.
+
+**Uptime.** Point a monitor (UptimeRobot, Better Stack, ...) at `https://<your address>/health` every
+minute and let it alert you after 2 failures. It answers 503 when the database is down. Keep the host's
+own health check on `/api/health-check/`: it ignores the database, because restarting the web server
+doesn't repair a database.
+
+**Errors.** Create a free Sentry project and set `SENTRY_DSN`. You get a report for each server error,
+without the visitor's data. Visitors see a short message with a request id; search the logs for that id.
+
+**Logs** are one JSON object per line. Passwords, tokens, emails and phone numbers are removed. Names and
+street addresses in free text can't be recognised reliably, so still treat logs as confidential.
+
+**Audit trail.** `/django-admin/` > Audit events lists sign-ins, locks, password changes, refunds, new
+staff and deletions, with the account and IP address. Kept for 365 days.
+
+**Daily job.** Run this once a day (Render: New > Cron Job). It sends service reminders and removes
+expired technical records:
+
+```bash
+cd backend && python manage.py daily_maintenance
+```
+
+GPS trails of finished bookings are kept unless you add `--delete-gps-after-days=90`.
+
+**Backups:** `docs/BACKUP.md`.
 
 ## Updating dependencies
 The Docker image installs exact, hash-checked versions from `backend/requirements-lock.txt`, and

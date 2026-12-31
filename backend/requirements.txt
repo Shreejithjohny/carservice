@@ -17,3 +17,6 @@ numpy>=1.26.0
 gunicorn>=22.0.0
 whitenoise>=6.7.0
 psycopg[binary]>=3.2.0
+# Used when REDIS_URL / SENTRY_DSN are set
+redis>=5.0.0
+sentry-sdk>=3.0.0
