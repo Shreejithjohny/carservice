@@ -17,7 +17,9 @@ keepalive = 5
 # part keeps them from restarting together.
 max_requests = 2000
 max_requests_jitter = 400
-worker_tmp_dir = "/dev/shm" if os.path.isdir("/dev/shm") else None  # noqa: S108 - not on a slow disk
+# Heartbeat files go in memory, not on a slow disk. The shared folder is safe here: gunicorn creates each
+# file with a random name that only its own user can open, and unlinks it at once.
+worker_tmp_dir = "/dev/shm" if os.path.isdir("/dev/shm") else None  # NOSONAR  # noqa: S108
 
 # Requests are logged by config.middleware.RequestLogMiddleware, without addresses that hold private data
 accesslog = None
