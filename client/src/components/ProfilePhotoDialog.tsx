@@ -3,6 +3,7 @@ import { Camera, LoaderCircle, Trash2, X } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { api, ApiError } from "../services/api";
+import { Modal } from "./ui/Modal";
 import { Avatar } from "./Avatar";
 
 /** Add, change or remove the signed-in user's profile photo. */
@@ -42,12 +43,8 @@ export function ProfilePhotoDialog({ onClose }: Readonly<{ onClose: () => void }
   }
 
   return (
-    <dialog
-      open
-      aria-labelledby="profile-photo-title"
-      className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center bg-black/60 p-4 text-inherit backdrop-blur-sm"
-    >
-      <div className="glass w-full max-w-sm space-y-5 rounded-3xl bg-white p-6 dark:bg-zinc-900">
+    <Modal labelledBy="profile-photo-title" onClose={onClose} className="w-full max-w-sm rounded-3xl bg-white p-6 dark:bg-zinc-900">
+      <div className="space-y-5">
         <div className="flex items-center justify-between">
           <h2 id="profile-photo-title" className="text-lg font-extrabold">
             Profile photo
@@ -91,13 +88,13 @@ export function ProfilePhotoDialog({ onClose }: Readonly<{ onClose: () => void }
               type="button"
               disabled={busy !== null}
               onClick={() => void remove()}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-red-950/30"
+              className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-200 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-red-950/30"
             >
               {busy === "remove" ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />} Remove photo
             </button>
           )}
         </div>
       </div>
-    </dialog>
+    </Modal>
   );
 }

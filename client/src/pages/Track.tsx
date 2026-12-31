@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Clock3, Navigation, Route, XCircle, AlertTriangle, CalendarClock } from "lucide-react";
+import { HoldButton } from "../components/ui/HoldButton";
 import { RescheduleDialog } from "../components/RescheduleDialog";
 import { useApi } from "../hooks/useApi";
 import { LoadMore } from "../components/LoadMore";
 import { api, ApiError } from "../services/api";
+import { amount } from "../utils/format";
 import { useToast } from "../hooks/useToast";
 import { useLanguage, useStatusLabel } from "../hooks/useLanguage";
 import { Empty, Skeleton } from "../components/States";
@@ -68,7 +70,7 @@ function describe(booking: Booking, bookingId: string | number | undefined) {
     regNumber: vehicle?.registration_number || vehicle?.registration || "",
     centerName: booking.service_center_details?.name || "Doorstep Service Hub",
     address: booking.pickup_address || booking.address || "Pickup address shared",
-    cost: booking.estimated_cost || booking.estimatedCost || "0",
+    cost: booking.estimated_total ?? "0",
     refCode: booking.booking_reference || booking.booking_id || `#${bookingId}`,
   };
 }
@@ -164,7 +166,6 @@ export function Track() {
 
   async function handleCancelBooking() {
     if (!isCancellable) return;
-    if (!window.confirm(t("track.cancelConfirm"))) return;
 
     setCancelling(true);
     try {
@@ -187,12 +188,12 @@ export function Track() {
       {/* Booking Selector Dropdown if multiple */}
       {data && data.length > 1 && (
         <div className="flex items-center justify-between gap-3">
-          <label htmlFor="track-booking" className="text-xs font-semibold text-zinc-500">
+          <label htmlFor="track-booking" className="shrink-0 text-xs font-semibold text-zinc-500">
             {t("track.select")}
           </label>
           <select
             id="track-booking"
-            className="rounded-2xl border border-zinc-200 px-4 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900 font-semibold"
+            className="min-w-0 flex-1 rounded-2xl border border-zinc-200 px-4 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900 font-semibold"
             value={String(bookingId)}
             onChange={(e) => setSelectedId(e.target.value)}
           >
@@ -208,16 +209,16 @@ export function Track() {
       {/* Handover OTP Notice Box for Customer */}
       {otpCode && !booking.handover_otp_verified && (
         <div className="rounded-3xl bg-zinc-900 p-6 text-center text-white dark:bg-white dark:text-zinc-900 space-y-2">
-          <span className="text-xs uppercase font-bold tracking-widest text-brand-fg">{t("track.shareHandover")}</span>
+          <span className="text-xs uppercase font-bold tracking-widest text-sky-300 dark:text-blue-700">{t("track.shareHandover")}</span>
           <p className="font-mono text-4xl font-black tracking-[0.4em]">{otpCode}</p>
-          <p className="text-xs text-zinc-400 dark:text-zinc-600">{t("track.handoverHint")}</p>
+          <p className="text-xs text-zinc-300 dark:text-zinc-600">{t("track.handoverHint")}</p>
         </div>
       )}
 
       {/* Delivery OTP: the customer gives it to the driver when the car comes back */}
       {deliveryOtp && currentStatus === "Out for Delivery" && (
         <div className="rounded-3xl bg-emerald-700 p-6 text-center text-white space-y-2">
-          <span className="text-xs uppercase font-bold tracking-widest text-emerald-200">{t("track.shareDelivery")}</span>
+          <span className="text-xs uppercase font-bold tracking-widest text-emerald-100">{t("track.shareDelivery")}</span>
           <p className="font-mono text-4xl font-black tracking-[0.4em]">{deliveryOtp}</p>
           <p className="text-xs text-emerald-100">{t("track.deliveryHint")}</p>
         </div>
@@ -282,8 +283,8 @@ export function Track() {
           </div>
           <div className="text-right">
             <p className="text-xs font-bold uppercase tracking-wider text-zinc-400">{t("track.cost")}</p>
-            <p className="text-2xl font-black text-emerald-600">
-              ₹{Number(cost).toLocaleString("en-IN")}
+            <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+              ₹{amount(cost)}
             </p>
           </div>
         </div>
@@ -313,18 +314,18 @@ export function Track() {
               <CalendarClock size={16} />
               {t("track.reschedule")}
             </button>
-            <button
-              onClick={handleCancelBooking}
+            <HoldButton
+              onConfirm={() => void handleCancelBooking()}
               disabled={cancelling}
-              className="flex items-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400 disabled:opacity-50"
+              className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400 disabled:opacity-50"
             >
               <XCircle size={16} />
               {cancelling ? t("track.cancelling") : t("track.cancel")}
-            </button>
+            </HoldButton>
             </div>
           ) : (
             <div className="flex items-center gap-1.5 text-xs text-zinc-500 italic">
-              <AlertTriangle size={14} className="text-amber-500" />
+              <AlertTriangle size={14} className="text-amber-500 dark:text-amber-400" />
               <span>{t("track.cannotCancel")}</span>
             </div>
           )}
@@ -367,7 +368,7 @@ export function History() {
       {done.map((b) => (
         <article key={b.id || b._id || b.booking_reference} className="glass rounded-3xl p-5 flex flex-wrap justify-between items-center gap-4">
           <div>
-            <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${b.status === "Cancelled" ? "bg-red-100 text-red-600" : "bg-emerald-100 text-emerald-600"}`}>
+            <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${b.status === "Cancelled" ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
               {statusLabel(b.status)}
             </span>
             <h3 className="mt-2 text-lg font-bold">{b.service_type_details?.name || b.serviceType || "Service"}</h3>
@@ -377,9 +378,9 @@ export function History() {
           </div>
           <div className="text-right">
             <p className="text-lg font-black text-zinc-800 dark:text-zinc-100">
-              ₹{Number(b.estimated_cost || b.estimatedCost || 0).toLocaleString("en-IN")}
+              ₹{amount(b.estimated_total ?? 0)}
             </p>
-            {b.status === "Completed" && b.has_review && <p className="text-xs font-semibold text-amber-600">{t("review.reviewed")}</p>}
+            {b.status === "Completed" && b.has_review && <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">{t("review.reviewed")}</p>}
           </div>
           {b.status === "Completed" && !b.has_review && (
             <div className="w-full sm:w-80">

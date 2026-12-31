@@ -4,6 +4,8 @@ import { useApi } from "../hooks/useApi";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import { api, ApiError } from "../services/api";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { Switch } from "../components/ui/Switch";
 import { Empty, Skeleton } from "../components/States";
 import { PasswordField } from "../components/PasswordField";
 import type { ServiceCenter } from "../types";
@@ -156,10 +158,10 @@ export function Staff() {
             </div>
           </div>
         </div>
-        {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
-        <button type="submit" disabled={saving} className="rounded-2xl bg-brand px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50">
-          {saving ? "Adding…" : `Add ${ROLE_LABEL[form.role].toLowerCase()}`}
-        </button>
+        {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
+        <SubmitButton busy={saving} busyLabel="Adding..." className="rounded-2xl px-5 py-2.5 text-sm">
+          {`Add ${ROLE_LABEL[form.role].toLowerCase()}`}
+        </SubmitButton>
       </form>
 
       {created && (
@@ -200,16 +202,9 @@ export function Staff() {
                     {[m.email, m.phone, isAdmin ? m.service_center?.name : null, m.speciality].filter(Boolean).join(" · ")}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  aria-pressed={m.is_available}
-                  onClick={() => void setAvailable(m, !m.is_available)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                    m.is_available ? "bg-emerald-600 text-white" : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                  }`}
-                >
-                  {m.is_available ? "On duty" : "Off duty"}
-                </button>
+                <div className="w-32">
+                  <Switch checked={m.is_available} onChange={(on) => void setAvailable(m, on)} label="On duty" />
+                </div>
               </li>
             ))}
           </ul>

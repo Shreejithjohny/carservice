@@ -11,6 +11,8 @@ export interface User {
   avatar_url?: string | null;
   is_verified?: boolean;
   has_password?: boolean;
+  /** Messages about a car that is due for a service. */
+  service_reminders?: boolean;
 }
 
 export interface CarBrand {
@@ -140,6 +142,8 @@ export interface Booking {
   customer_notes?: string;
   problem?: string;
   estimated_cost?: number | string;
+  /** After the coupon and with GST, as the invoice will be. */
+  estimated_total?: string;
   estimatedCost?: string;
   status: string;
   created_at?: string;
@@ -282,7 +286,7 @@ export interface NotificationItem {
   is_read?: boolean;
   created_at?: string;
   createdAt?: string;
-  meta?: Record<string, unknown>;
+  metadata?: { unsubscribe_path?: string };
 }
 
 export interface CarHealthScore {

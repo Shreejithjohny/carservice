@@ -4,9 +4,10 @@ whichever comes first (the usual interval Indian manufacturers recommend for pet
 """
 from datetime import date, timedelta
 
+from django.core import signing
 from django.utils import timezone
 
-from .models import BookingStatus, Notification, NotificationType, ServiceBooking, Vehicle
+from .models import BookingStatus, Notification, NotificationType, ServiceBooking, User, Vehicle
 
 SERVICE_INTERVAL_DAYS = 180
 SERVICE_INTERVAL_KM = 10_000
@@ -21,6 +22,26 @@ OVERDUE = "OVERDUE"
 BOOKED = "BOOKED"
 
 CLOSED_STATUSES = [BookingStatus.COMPLETED, BookingStatus.CANCELLED]
+
+
+UNSUBSCRIBE_SALT = "service-reminders-off"
+
+
+def unsubscribe_path(user) -> str:
+    """
+    The page that turns reminders off with one press and without signing in. Every reminder carries it.
+    If you add emails later, put this link (with the site's address in front) in each of them.
+    """
+    return f"/unsubscribe/{signing.dumps(user.pk, salt=UNSUBSCRIBE_SALT)}"
+
+
+def unsubscribe(token: str) -> bool:
+    """Turns reminders off for the person the link was made for. False when the link is not one of ours."""
+    try:
+        user_id = signing.loads(token, salt=UNSUBSCRIBE_SALT)
+    except signing.BadSignature:
+        return False
+    return User.objects.filter(pk=user_id).update(service_reminders=False) == 1
 
 
 def service_due(vehicle: Vehicle, today: date) -> dict:
@@ -79,7 +100,8 @@ def send_service_reminders(today: date) -> int:
     """Notifies owners of cars that are due or overdue. Returns how many reminders were sent."""
     sent = 0
     recent = timezone.now() - timedelta(days=REMINDER_GAP_DAYS)
-    for vehicle in Vehicle.objects.select_related("customer"):
+    owners_who_want_them = {"customer__is_active": True, "customer__service_reminders": True}
+    for vehicle in Vehicle.objects.filter(**owners_who_want_them).select_related("customer"):
         due = service_due(vehicle, today)
         if due["status"] not in (DUE_SOON, OVERDUE):
             continue
@@ -99,7 +121,7 @@ def send_service_reminders(today: date) -> int:
             title=title,
             message=message,
             body=message,
-            metadata={"vehicle_id": vehicle.id, "status": due["status"]},
+            metadata={"vehicle_id": vehicle.id, "status": due["status"], "unsubscribe_path": unsubscribe_path(vehicle.customer)},
         )
         sent += 1
     return sent

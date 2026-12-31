@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Empty, Skeleton } from "../components/States";
 import { useApi } from "../hooks/useApi";
 import { LoadMore } from "../components/LoadMore";
@@ -45,19 +46,19 @@ export function Notifications() {
     switch (type) {
       case "BOOKING_CREATED":
       case "BOOKING_CONFIRMED":
-        return <Car className="h-4 w-4 text-blue-500" />;
+        return <Car className="h-4 w-4 text-blue-500 dark:text-blue-400" />;
       case "DRIVER_ASSIGNED":
       case "VEHICLE_PICKED_UP":
-        return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
+        return <CheckCircle2 className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />;
       case "REPAIR_APPROVAL_REQUIRED":
         return <ShieldAlert className="h-4 w-4 text-brand-fg" />;
       case "SERVICE_STARTED":
       case "SERVICE_COMPLETED":
-        return <Wrench className="h-4 w-4 text-amber-500" />;
+        return <Wrench className="h-4 w-4 text-amber-500 dark:text-amber-400" />;
       case "INVOICE_GENERATED":
-        return <Receipt className="h-4 w-4 text-purple-500" />;
+        return <Receipt className="h-4 w-4 text-purple-500 dark:text-purple-400" />;
       case "SERVICE_REMINDER":
-        return <CalendarClock className="h-4 w-4 text-amber-600" />;
+        return <CalendarClock className="h-4 w-4 text-amber-600 dark:text-amber-400" />;
       default:
         return <Bell className="h-4 w-4 text-brand-fg" />;
     }
@@ -75,7 +76,7 @@ export function Notifications() {
               </span>
             )}
           </h1>
-          <p className="text-sm text-zinc-500">Live lifecycle alerts and service updates</p>
+          <p className="text-sm text-zinc-500">Updates about your bookings, repairs and invoices</p>
         </div>
 
         {unreadCount > 0 && (
@@ -84,7 +85,7 @@ export function Notifications() {
             disabled={markingAll}
             className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 shadow-sm hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
           >
-            <CheckCheck className="h-3.5 w-3.5 text-emerald-500" />
+            <CheckCheck className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
             {markingAll ? "Marking..." : "Mark all as read"}
           </button>
         )}
@@ -97,10 +98,7 @@ export function Notifications() {
           return (
             <article
               key={nid}
-              onClick={() => !isRead && markRead(nid)}
-              className={`glass flex items-start gap-4 rounded-3xl p-5 transition cursor-pointer ${
-                !isRead ? "border-l-4 border-l-brand bg-brand/5" : "opacity-80"
-              }`}
+              className={`glass flex items-start gap-4 rounded-3xl p-5 ${!isRead ? "border-l-4 border-l-brand bg-brand/5" : ""}`}
             >
               <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm dark:bg-zinc-800">
                 {getIcon(n.notification_type || n.type)}
@@ -130,6 +128,19 @@ export function Notifications() {
                     Ref: {n.booking_reference}
                   </span>
                 )}
+
+                <div className="mt-2 flex flex-wrap gap-4 text-xs font-semibold">
+                  {!isRead && (
+                    <button type="button" onClick={() => void markRead(nid)} className="text-brand-fg underline-offset-2 hover:underline">
+                      Mark as read
+                    </button>
+                  )}
+                  {n.metadata?.unsubscribe_path && (
+                    <Link to={n.metadata.unsubscribe_path} className="text-zinc-500 underline">
+                      Turn off service reminders
+                    </Link>
+                  )}
+                </div>
               </div>
             </article>
           );

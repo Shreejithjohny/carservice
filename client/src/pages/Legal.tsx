@@ -1,15 +1,17 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Logo } from "../components/Logo";
+import { CookieChoices } from "../components/CookieChoices";
 import { LEGAL_LINKS } from "../components/SiteFooter";
 import { useSite } from "../siteInfo";
 
-type Page = "privacy" | "terms" | "refunds" | "contact";
+type Page = "privacy" | "terms" | "refunds" | "cookies" | "contact";
 
 const TITLES: Record<Page, string> = {
   privacy: "Privacy Policy",
   terms: "Terms of Service",
   refunds: "Refunds & Cancellation",
+  cookies: "Cookie Policy",
   contact: "Contact Us",
 };
 
@@ -42,40 +44,47 @@ function Privacy() {
       </p>
       <H>What we collect</H>
       <ul className="mt-2 list-disc space-y-1 pl-5">
-        <li><strong>Account details:</strong> your name, email address and mobile number. If you sign in with Google, we receive your name and email address from Google; we never see your Google password.</li>
+        <li><strong>Account details:</strong> your name, email address and, if you give it, your mobile number. If you sign in with Google, we receive your name and email address from Google; we never see your Google password.</li>
+        <li><strong>Your agreement:</strong> when you accepted our terms, which version, and that you confirmed you are 18 or older.</li>
         <li><strong>Vehicle details:</strong> make, model, registration number and the service history we create for it.</li>
         <li><strong>Booking details:</strong> the pickup address and map location you choose, the time slot, and any notes you add.</li>
         <li><strong>Photos and videos:</strong> pictures of your vehicle and its number plate taken by our driver at pickup and delivery, and photos or videos our mechanic takes to show you a repair that is needed.</li>
         <li><strong>Payments:</strong> the amount, date, method and a reference for each payment. Card numbers, UPI PINs and bank passwords are entered only on our payment provider's page and never reach us.</li>
         <li><strong>Driver location:</strong> while one of our drivers is on a job, their phone shares its location so you can follow your pickup or delivery. We do not track customers' location; the "use my current location" button on the booking form reads it once, only when you press it.</li>
         <li><strong>Notifications:</strong> if you turn on browser alerts, an address your browser gives us so we can send them. You can turn them off at any time with the bell button.</li>
+        <li><strong>Security records:</strong> sign-ins, payments and changes to accounts, with the IP address they came from. We use them only to find misuse and faults, and delete them after 365 days.</li>
       </ul>
       <H>Why we use it</H>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>To collect, service and return your vehicle, and to contact you about it.</li>
         <li>To ask your approval for extra repairs and to show you the evidence for them.</li>
         <li>To issue invoices, take payments and make refunds, and to keep the records the law requires.</li>
-        <li>To remind you when a service is due and to improve our service.</li>
+        <li>To remind you when a service is due. You can turn these reminders off on your account page or with the link in each reminder.</li>
       </ul>
-      <p className="mt-2">We do not sell your information and we do not use it for third-party advertising.</p>
+      <p className="mt-2">We do not sell your information and we do not use it for third-party advertising. This website has no advertising or analytics trackers.</p>
       <H>Who we share it with</H>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li><strong>Our staff:</strong> the driver and mechanic assigned to your booking see what they need to do the job, including your name, phone number and pickup address.</li>
         <li><strong>Razorpay</strong>, our payment provider, when you pay online.</li>
-        <li><strong>Google</strong>, if you choose to sign in with Google, and the push service of your browser's maker (such as Google, Mozilla or Apple) if you turn on alerts.</li>
-        <li><strong>Map providers</strong> (OpenStreetMap-based services), which receive the address you search for or the map area you view, but not your name or account.</li>
+        <li><strong>Google</strong>, if you choose to sign in with Google (its button is loaded only after you allow it), and the push service of your browser's maker (such as Google, Mozilla or Apple) if you turn on alerts.</li>
+        <li><strong>Map providers</strong> (OpenStreetMap-based services), which receive the address you search for. If you allow the map, they also receive your IP address and the area you view, but not your name or account.</li>
         <li>Authorities, when the law requires it.</li>
       </ul>
       <H>How long we keep it</H>
       <p className="mt-2">
-        We keep your account and service records for as long as your account is open, and invoices and payment records for as
-        long as tax law requires. Vehicle photos and repair evidence are kept with the booking they belong to.
+        We keep your account and service records until you delete your account. Invoices and payment records are kept for as long
+        as tax law requires. Copies in our database backups disappear when those backups are replaced.
       </p>
       <H>Your choices</H>
-      <p className="mt-2">
-        You can ask us for a copy of your information, ask us to correct it, or ask us to delete your account. Some records,
-        such as invoices, must be kept by law even after an account is deleted. Write to us using the details below.
-      </p>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        <li><strong>Get a copy:</strong> "Download my data" on your account page gives you everything we hold about you as a file.</li>
+        <li><strong>Delete your account:</strong> also on your account page. Your name, contact details, addresses, vehicles, photos, driver routes and messages are removed at once. Bookings, invoices and star ratings stay without your name.</li>
+        <li><strong>Correct something, object or complain:</strong> write to us using the details below.</li>
+        <li><strong>Change what you allowed:</strong> on the <Link className="text-brand-fg underline" to="/cookies">Cookie Policy</Link> page, at any time.</li>
+      </ul>
+      <p className="mt-2">An account with an open booking or an unpaid invoice can be deleted once that is settled.</p>
+      <H>Children</H>
+      <p className="mt-2">This service is for people aged 18 or older. We do not knowingly create accounts for children; tell us if you think we have, and we will delete it.</p>
       <H>Security</H>
       <p className="mt-2">
         Passwords are stored only in hashed form, the website is served over an encrypted connection, and payment details are
@@ -95,6 +104,8 @@ function Terms() {
         These terms apply when you use this website to book vehicle services from {SITE.legalName} ("{SITE.name}", "we"). By
         creating an account or making a booking you agree to them.
       </p>
+      <H>Who can use this service</H>
+      <p className="mt-2">You must be 18 or older to create an account. You confirm this when you sign up.</p>
       <H>Bookings</H>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>A booking is a request for a pickup slot. It is confirmed when the service center accepts it; you will be notified.</li>
@@ -109,8 +120,8 @@ function Terms() {
       </ul>
       <H>Prices and extra repairs</H>
       <ul className="mt-2 list-disc space-y-1 pl-5">
-        <li>The price of a service package is shown when you book. Taxes (GST) are added on the invoice.</li>
-        <li>If the mechanic finds additional work, we will ask for your approval in your account, with the cost and the evidence. We do not carry out or charge for extra repairs you have not approved.</li>
+        <li>Before you book, you see the package price, any discount, the GST and the total. Pickup and delivery are included.</li>
+        <li>If the mechanic finds additional work, we will ask for your approval in your account, with the full cost (parts, labour and GST) and the evidence. We do not carry out or charge for extra repairs you have not approved.</li>
         <li>A coupon applies once to the package price, under the conditions shown for that coupon.</li>
       </ul>
       <H>Payment</H>
@@ -174,19 +185,71 @@ function Refunds() {
   );
 }
 
+const STORED: [name: string, purpose: string, until: string][] = [
+  ["doorstep_refresh (cookie)", "Keeps you signed in. Scripts on the page cannot read it.", "Up to 7 days, or until you sign out"],
+  ["doorstep_user", "Your name, contact details and role, so the right pages open at once.", "Until you sign out"],
+  ["doorstep_lang, doorstep_theme", "Your language, and light or dark mode.", "Until you clear them"],
+  ["doorstep_consent", "Your choice on this page.", "One year, then we ask again"],
+  ["GPS sharing (drivers only)", "Which job a driver is sharing their location for.", "Until sharing stops"],
+  ["reloaded_at", "Stops the page from reloading in a loop after an update.", "Until the tab is closed"],
+];
+
+function Cookies() {
+  const SITE = useSite();
+  return (
+    <>
+      <p>
+        {SITE.name} stores only what the website needs to work. We have no advertising or analytics cookies. Two services from
+        other companies are optional and stay off until you turn them on.
+      </p>
+      <H>Your choice</H>
+      <div className="mt-2 text-zinc-900 dark:text-zinc-100"><CookieChoices /></div>
+      <p className="mt-2 text-xs">Changes are saved straight away. Without the map you can still search for or type your address; without Google you can use a password.</p>
+      <H>What we store on your device</H>
+      <div className="mt-2 overflow-x-auto" tabIndex={0} role="region" aria-label="What we store on your device">
+        <table className="w-full min-w-[30rem] text-left text-xs">
+          <thead>
+            <tr className="border-b border-zinc-300 dark:border-zinc-700">
+              <th scope="col" className="py-2 pr-3">Name</th>
+              <th scope="col" className="py-2 pr-3">What for</th>
+              <th scope="col" className="py-2">How long</th>
+            </tr>
+          </thead>
+          <tbody>
+            {STORED.map(([name, purpose, until]) => (
+              <tr key={name} className="border-b border-zinc-200 align-top dark:border-zinc-800">
+                <td className="py-2 pr-3 font-semibold">{name}</td>
+                <td className="py-2 pr-3">{purpose}</td>
+                <td className="py-2">{until}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <H>Services from other companies</H>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        <li><strong>Maps</strong> (OpenFreeMap or Google Maps): optional. They see your IP address and the area you look at. Google may set cookies.</li>
+        <li><strong>Google sign-in:</strong> optional. Google may set its own cookies.</li>
+        <li><strong>Razorpay:</strong> loaded only when you press Pay, because the payment cannot be made without it. It may set cookies to prevent fraud.</li>
+      </ul>
+      <p className="mt-2">Browser alerts, if you turn them on, install a small script (a service worker) that shows them. Turning alerts off stops them.</p>
+    </>
+  );
+}
+
 function Contact() {
   return (
     <>
       <p>Questions about a booking, an invoice or a refund? Reach us here. Please include your booking or invoice number.</p>
       <ContactLines />
-      <p className="mt-6">We answer on working days, usually within one working day.</p>
+      <p className="mt-6">We answer on working days.</p>
     </>
   );
 }
 
-const BODIES: Record<Page, () => ReactNode> = { privacy: Privacy, terms: Terms, refunds: Refunds, contact: Contact };
+const BODIES: Record<Page, () => ReactNode> = { privacy: Privacy, terms: Terms, refunds: Refunds, cookies: Cookies, contact: Contact };
 
-/** The public legal pages: /privacy, /terms, /refunds and /contact. */
+/** The public legal pages: /privacy, /terms, /refunds, /cookies and /contact. */
 export function Legal({ page }: Readonly<{ page: Page }>) {
   const Body = BODIES[page];
   const SITE = useSite();
@@ -197,7 +260,7 @@ export function Legal({ page }: Readonly<{ page: Page }>) {
           <Link to="/" aria-label={`${SITE.name} home`}><Logo /></Link>
           <Link to="/" className="text-sm text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300">← Home</Link>
         </div>
-        <main className="glass mt-6 rounded-3xl p-6 text-sm leading-relaxed sm:p-8">
+        <main id="main" className="glass mt-6 rounded-3xl p-6 text-sm leading-relaxed sm:p-8">
           <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-white">{TITLES[page]}</h1>
           {page !== "contact" && SITE.policiesUpdated && <p className="mt-1 text-xs text-zinc-500">Last updated: {SITE.policiesUpdated}</p>}
           <div className="mt-5"><Body /></div>

@@ -54,7 +54,6 @@ class Command(BaseCommand):
                 email="central@smartdoorstep.com",
                 latitude=12.9784,
                 longitude=77.6408,
-                rating=4.9,
                 is_active=True,
             )
 
@@ -121,14 +120,7 @@ class Command(BaseCommand):
         customer.role = UserRole.CUSTOMER
         customer.is_verified = True
         customer.save()
-        CustomerProfile.objects.get_or_create(
-            user=customer,
-            defaults={
-                "address": "Flat 402, Green Glen Layout, Bellandur, Bengaluru",
-                "latitude": 12.9260,
-                "longitude": 77.6762,
-            },
-        )
+        CustomerProfile.objects.get_or_create(user=customer)
 
         # 7. Customer Vehicle
         brand = CarBrand.objects.filter(name__icontains="Hyundai").first() or CarBrand.objects.first()

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl } from "maplibre-gl";
 import { Clock, Crosshair, LoaderCircle, MapPin, Route, Search } from "lucide-react";
 import { api, ApiError } from "../../services/api";
+import { useConsent } from "../../consent";
+import { MapConsent } from "./MapConsent";
 import { BENGALURU_PRESETS } from "../../utils/geo";
 import { estimateTrip, useDrivingRoute } from "../../hooks/useDrivingRoute";
 import type { ServiceCenter } from "../../types";
@@ -16,7 +18,8 @@ type Props = Readonly<{
   longitude: number | null;
   selectedCenter: ServiceCenter | null;
   serviceCenters: ServiceCenter[];
-  onChange: (data: { address: string; latitude: number; longitude: number }) => void;
+  /** The position is null while the customer has only typed an address. */
+  onChange: (data: { address: string; latitude: number | null; longitude: number | null }) => void;
 }>;
 
 /**
@@ -42,6 +45,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
   const [dragging, setDragging] = useState(false);
   const [moving, setMoving] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
+  const allowed = useConsent().maps;
 
   const point: LngLat = latitude != null && longitude != null ? [longitude, latitude] : DEFAULT;
 
@@ -62,7 +66,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
 
   // Create the map once
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!allowed || !containerRef.current) return;
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
@@ -100,7 +104,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
       gpsDot.current = null;
     };
     // Created once; later position changes are applied below with flyTo
-  }, []);
+  }, [allowed]);
 
   // Service center markers
   useEffect(() => {
@@ -115,7 +119,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
         return new Marker({ element: el, anchor: "bottom" }).setLngLat([c.longitude!, c.latitude!]).addTo(map);
       });
     return () => markers.forEach((m) => m.remove());
-  }, [serviceCenters, selectedCenter]);
+  }, [serviceCenters, selectedCenter, allowed]);
 
   /** Move the map to a place chosen outside the map (search result, preset, GPS). */
   function moveTo(place: { address: string; latitude: number; longitude: number }, lookUp = false) {
@@ -175,7 +179,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
       {/* Search (a button, not a nested form: this sits inside the booking form) */}
       <div className="flex gap-2">
         <div className="relative flex-1">
-          <Search size={16} className="absolute left-3.5 top-3 text-zinc-400" />
+          <Search aria-hidden size={16} className="absolute left-3.5 top-3 text-zinc-400" />
           <input
             type="text"
             aria-label="Search for a place"
@@ -197,7 +201,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
           disabled={busy !== null}
           className="rounded-2xl bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
         >
-          {busy === "search" ? <LoaderCircle size={16} className="animate-spin" /> : "Search"}
+          {busy === "search" ? <LoaderCircle size={16} aria-label="Searching" className="animate-spin" /> : "Search"}
         </button>
       </div>
 
@@ -223,7 +227,9 @@ export default function MapLocationPicker({ address, latitude, longitude, select
 
       {/* Map with a fixed centre pin */}
       <div className="relative overflow-hidden rounded-3xl border border-zinc-200 shadow-sm dark:border-zinc-700">
-        {mapFailed ? (
+        {!allowed ? (
+          <MapConsent className="h-56" />
+        ) : mapFailed ? (
           <div className="flex h-80 items-center justify-center bg-zinc-100 p-6 text-center text-xs text-zinc-500 dark:bg-zinc-800">
             This browser can't show the map (WebGL is off). Search, use your location or pick a preset area instead.
           </div>
@@ -231,12 +237,13 @@ export default function MapLocationPicker({ address, latitude, longitude, select
           <div
             ref={containerRef}
             className="h-80 w-full"
+            role="region"
             aria-label="Map: move it to place the pin on your pickup point"
             // Busy while the map moves or the address under the pin is being looked up
             aria-busy={moving || busy === "address"}
           />
         )}
-        {!mapFailed && (
+        {allowed && !mapFailed && (
           <>
             {/* "Picked up here" bubble above the pin, as delivery apps show; hidden while the map moves */}
             <div
@@ -265,7 +272,18 @@ export default function MapLocationPicker({ address, latitude, longitude, select
         )}
       </div>
 
-      {notice && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{notice}</p>}
+      {(!allowed || mapFailed) && (
+        <button
+          type="button"
+          onClick={useMyLocation}
+          disabled={busy !== null}
+          className="flex items-center gap-1.5 rounded-full border border-brand/30 px-4 py-2 text-xs font-bold text-brand-fg hover:bg-brand/10 disabled:opacity-60"
+        >
+          {busy === "gps" ? <LoaderCircle size={14} className="animate-spin" /> : <Crosshair size={14} />} Use current location
+        </button>
+      )}
+
+      {notice && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{notice}</p>}
 
       {/* Pickup address card, like the "deliver here" card in delivery apps */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900">
@@ -285,7 +303,7 @@ export default function MapLocationPicker({ address, latitude, longitude, select
             rows={2}
             className="mt-1 w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
             value={address}
-            onChange={(e) => onChange({ address: e.target.value, latitude: point[1], longitude: point[0] })}
+            onChange={(e) => onChange({ address: e.target.value, latitude, longitude })}
           />
         </label>
       </div>

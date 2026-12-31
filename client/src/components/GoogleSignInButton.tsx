@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { allow, useConsent } from "../consent";
 import { useAuth } from "../hooks/useAuth";
 
 // Minimal typing for Google Identity Services (https://accounts.google.com/gsi/client)
@@ -44,10 +45,12 @@ type Props = Readonly<{
 
 /**
  * Google's official "Sign in with Google" button. Renders nothing when the backend has no
- * GOOGLE_CLIENT_ID, so the page simply shows the password form.
+ * GOOGLE_CLIENT_ID, so the page simply shows the password form. Google's script is loaded only once
+ * the visitor allowed it, here or in the cookie banner.
  */
 export function GoogleSignInButton({ onCredential, text = "continue_with" }: Props) {
   const { googleClientId } = useAuth();
+  const allowed = useConsent().google;
   const container = useRef<HTMLDivElement>(null);
   const callback = useRef(onCredential);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -57,7 +60,7 @@ export function GoogleSignInButton({ onCredential, text = "continue_with" }: Pro
   }, [onCredential]);
 
   useEffect(() => {
-    if (!googleClientId) return;
+    if (!googleClientId || !allowed) return;
     let cancelled = false;
     loadGoogleIdentity()
       .then((google) => {
@@ -87,9 +90,23 @@ export function GoogleSignInButton({ onCredential, text = "continue_with" }: Pro
     return () => {
       cancelled = true;
     };
-  }, [googleClientId, text]);
+  }, [googleClientId, allowed, text]);
 
   if (!googleClientId) return null;
+  if (!allowed) {
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => allow("google")}
+          className="w-full rounded-full border border-zinc-300 bg-white py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+        >
+          Use Google sign-in
+        </button>
+        <p className="mt-1.5 text-center text-xs text-zinc-500">Loads Google's button. Google then sees your IP address and may set cookies.</p>
+      </div>
+    );
+  }
   return (
     <div>
       <div ref={container} className="flex min-h-[44px] justify-center" data-testid="google-signin" />

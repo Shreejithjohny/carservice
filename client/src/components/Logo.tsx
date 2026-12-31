@@ -25,13 +25,13 @@ export function LogoMark({ size = 32, className = "" }: Readonly<{ size?: number
   );
 }
 
-/** Logo mark with the "DoorStep" wordmark. */
-export function Logo({ size = 32, className = "" }: Readonly<{ size?: number; className?: string }>) {
+/** Logo mark with the "DoorStep" wordmark. `onDark` is for a background that is dark in both themes. */
+export function Logo({ size = 32, className = "", onDark }: Readonly<{ size?: number; className?: string; onDark?: boolean }>) {
   return (
     <span className={`inline-flex items-center gap-2 font-extrabold tracking-tight ${className}`}>
       <LogoMark size={size} />
       <span>
-        Door<span className="text-brand-fg">Step</span>
+        Door<span className={onDark ? "text-sky-400" : "text-brand-fg"}>Step</span>
       </span>
     </span>
   );

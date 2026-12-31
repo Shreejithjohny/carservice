@@ -8,6 +8,18 @@ from .models import BookingStatus, Invoice, InvoiceItem, ServiceBooking, RepairR
 logger = logging.getLogger(__name__)
 
 
+GST_RATE = Decimal("0.18")
+LABOR_RATE_PER_HOUR = Decimal("400.00")
+
+
+def extra_repair_total(cost, hours) -> dict:
+    """What approving one extra repair adds to the bill, so the customer sees all of it before saying yes."""
+    cost = Decimal(str(cost or 0))
+    labor = Decimal(str(hours or 0)) * LABOR_RATE_PER_HOUR
+    tax = ((cost + labor) * GST_RATE).quantize(Decimal("0.01"))
+    return {"labor_cost": labor, "tax": tax, "total_cost": cost + labor + tax}
+
+
 class InvoiceError(Exception):
     def __init__(self, message: str, status_code: int):
         super().__init__(message)
@@ -46,13 +58,13 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
 
     # 3. Labor total
     extra_labor_hours = sum((r.estimated_extra_hours for r in approved_repairs), 0)
-    labor_total = Decimal(str(extra_labor_hours)) * Decimal("400.00")
+    labor_total = Decimal(str(extra_labor_hours)) * LABOR_RATE_PER_HOUR
 
     # 4. Tax (18% GST) & Totals
     # The coupon discount was fixed at booking; it comes off the package price before GST
     discount = min(Decimal(str(booking.coupon_discount or "0")), subtotal).quantize(Decimal("0.01"))
     taxable_amount = subtotal + additional_repairs_total + labor_total - discount
-    tax = (taxable_amount * Decimal("0.18")).quantize(Decimal("0.01"))
+    tax = (taxable_amount * GST_RATE).quantize(Decimal("0.01"))
     grand_total = (taxable_amount + tax).quantize(Decimal("0.01"))
 
     # 5. Create or Update Invoice
@@ -129,7 +141,7 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
             description=f"Specialized Repair Labor ({extra_labor_hours} hrs)",
             item_type=InvoiceItem.ItemType.LABOR,
             quantity=extra_labor_hours,
-            unit_price=Decimal("400.00"),
+            unit_price=LABOR_RATE_PER_HOUR,
             total_price=labor_total,
         )
 

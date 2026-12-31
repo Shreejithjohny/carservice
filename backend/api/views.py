@@ -51,6 +51,8 @@ from .models import (
     ServiceReview,
 )
 from .serializers import (
+    ACCEPT_TERMS_ERROR,
+    CONFIRM_ADULT_ERROR,
     valid_contact_phone,
     PasswordRegisterSerializer,
     PublicReviewSerializer,
@@ -82,7 +84,7 @@ from .serializers import (
 from .otp_service import generate_otp_code, normalize_phone_number
 from .google_auth_service import GoogleSignInError, GoogleUnavailableError, verify_google_credential
 from .ai_cost_service import estimate_repair_cost
-from .invoice_service import InvoiceError, generate_invoice_for_booking
+from .invoice_service import GST_RATE, InvoiceError, extra_repair_total, generate_invoice_for_booking
 from .invoice_pdf import build_invoice_pdf, invoice_from_token
 from .health_service import recalculate_car_health_score
 from .notification_service import notify_admins, send_notification
@@ -98,7 +100,8 @@ from .geocoding_service import GeocodingError, reverse_geocode, search_address
 from .routing_service import RoutingError, driving_route
 from .avatar_service import AvatarError, process_avatar
 from .plate_service import LIKELY, MATCH, check_plate
-from .reminder_service import service_due
+from .privacy_service import AccountNotDeletable, close_account, consent_record, export_account
+from .reminder_service import service_due, unsubscribe
 from .analytics_service import center_analytics
 from .ml_cost_model import (
     MIN_TRAINING_SAMPLES, SYNTHETIC_HISTORY_EMAIL, SYNTHETIC_MARKER, train_cost_model, training_rows,
@@ -354,6 +357,7 @@ def health_check(request):
         "google_client_id": settings.GOOGLE_CLIENT_ID or None,
         "push_public_key": settings.VAPID_PUBLIC_KEY if push_enabled() else None,
         "business": settings.BUSINESS,
+        "tax_rate": str(GST_RATE),
     })
 
 
@@ -538,7 +542,7 @@ def password_error(password, user):
 @throttle_classes([RegisterThrottle])
 def register_with_password(request):
     """
-    POST /api/auth/register/  {"name", "email", "phone" (optional), "password"}
+    POST /api/auth/register/  {"name", "email", "phone" (optional), "password", "accept_terms": true, "confirm_adult": true}
     Creates a customer account and signs it in. Staff accounts are still created by an admin.
     """
     serializer = PasswordRegisterSerializer(data=request.data)
@@ -556,6 +560,7 @@ def register_with_password(request):
         first_name=first_name,
         last_name=last_name,
         role=UserRole.CUSTOMER,
+        **consent_record(),
     )
     user.set_password(data["password"])
     try:
@@ -628,7 +633,8 @@ def google_login(request):
     """
     POST /api/auth/google/  {"credential": ID token from Google's sign-in button, "role" (optional)}
     Signs in the account with the Google account's (verified) email. With no such account, a
-    customer account is created; staff accounts are still created by an admin.
+    customer account is created, which needs "accept_terms" and "confirm_adult" like the registration
+    form; staff accounts are still created by an admin.
     """
     client_id = settings.GOOGLE_CLIENT_ID
     if not client_id:
@@ -653,7 +659,14 @@ def google_login(request):
                 {"error": "No staff account uses this Google email. Staff accounts are created by an admin."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        for field, message in (("accept_terms", ACCEPT_TERMS_ERROR), ("confirm_adult", CONFIRM_ADULT_ERROR)):
+            if request.data.get(field) is not True:
+                return Response(
+                    {"error": f"No DoorStep account uses this Google email yet. {message}", "needs_registration": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         user = User(
+            **consent_record(),
             email=email,
             username=f"{email.split('@')[0][:120]}_{timezone.now().strftime('%M%S%f')[:8]}",
             first_name=str(claims.get("given_name") or "")[:150],
@@ -769,11 +782,73 @@ def avatar_image(request, token):
     return response
 
 
-@api_view(["GET"])
+@api_view(["GET", "PATCH"])
 @permission_classes([IsAuthenticated])
 def me(request):
-    serializer = UserSerializer(request.user)
-    return Response(serializer.data)
+    """PATCH {"service_reminders": true/false} turns service reminders on or off; nothing else can be changed here."""
+    if request.method == "PATCH":
+        serializer = UserSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+    return Response(UserSerializer(request.user).data)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([HeavyThrottle])
+def my_data(request):
+    """GET /api/auth/my-data/ -> everything we hold about the signed-in person, as a JSON file"""
+    audit("account.exported", request)
+    response = Response(export_account(request.user))
+    response["Content-Disposition"] = 'attachment; filename="doorstep-my-data.json"'
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([SignInThrottle])
+def delete_account(request):
+    """
+    POST /api/auth/delete-account/  {"password"}
+    Deletes the signed-in customer's account at once. Like changing the password, it needs the
+    password again, or a Google sign-in less than 15 minutes ago.
+    """
+    user = request.user
+    if not is_customer(user) or is_admin(user):
+        return Response({"error": "Staff accounts are removed by an admin."}, status=status.HTTP_403_FORBIDDEN)
+    if not recent_google_sign_in(request):
+        if not user.has_password():
+            return Response({"error": "Please sign in with Google again, then delete the account within 15 minutes."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        locked = password_lock_error(user)
+        if locked:
+            return locked
+        if not user.check_password(str(request.data.get("password") or "")):
+            record_wrong_password(user)
+            return Response({"error": "Your password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        close_account(user)
+    except AccountNotDeletable as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
+    audit("account.deleted", request, target=f"user:{user.pk}")
+    response = Response({"message": "Your account and personal details have been deleted."})
+    clear_refresh_cookie(response)
+    return response
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([SignInThrottle])
+def reminders_unsubscribe(request):
+    """
+    POST /api/reminders/unsubscribe/  {"token"}  (the last part of a reminder's unsubscribe link)
+    A POST, because mail scanners open every link in a message and must not unsubscribe people.
+    """
+    if not unsubscribe(str(request.data.get("token") or "")[:200]):
+        return Response({"error": "This link is not valid. You can turn reminders off on your account page."}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"message": "Service reminders are turned off."})
 
 
 # ==========================================
@@ -2169,7 +2244,11 @@ def create_repair_request(request):
             booking=booking,
             notification_type=NotificationType.REPAIR_APPROVAL_REQUIRED,
             title="Additional Repair Approval Required",
-            message=f"Mechanic recommended repair: '{repair_req.issue_title}' (₹{repair_req.additional_cost}). Please inspect and approve or decline.",
+            message=(
+                f"Mechanic recommended repair: '{repair_req.issue_title}' "
+                f"(₹{extra_repair_total(repair_req.additional_cost, repair_req.estimated_extra_hours)['total_cost']} with labour and GST). "
+                "Please inspect and approve or decline."
+            ),
         )
 
         return Response(RepairRequestSerializer(repair_req).data, status=status.HTTP_201_CREATED)
@@ -2247,7 +2326,9 @@ def customer_approve_repair_request(request, pk):
     repair_req.save()
 
     booking = repair_req.booking
-    booking.estimated_cost = float(booking.estimated_cost) + float(repair_req.estimated_cost or repair_req.additional_cost or 0)
+    # The same part and labour cost the invoice will show; GST is added to the total (see estimated_total)
+    cost = Decimal(str(repair_req.additional_cost or repair_req.estimated_cost or 0))
+    booking.estimated_cost = Decimal(str(booking.estimated_cost)) + cost + extra_repair_total(cost, repair_req.estimated_extra_hours)["labor_cost"]
     if not booking.repair_requests.filter(status=RepairRequestStatus.PENDING).exists():
         booking.status = BookingStatus.IN_SERVICE
     booking.save()

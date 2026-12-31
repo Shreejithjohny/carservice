@@ -38,6 +38,13 @@ class User(AbstractUser):
     password_attempts = models.PositiveIntegerField(default=0)
     password_locked_until = models.DateTimeField(null=True, blank=True)
 
+    # What the person agreed to when creating the account, and when (empty for accounts from before this was asked)
+    terms_accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
+    terms_version = models.CharField(max_length=40, blank=True, default="", editable=False)
+    adult_confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # "Your car is due for service" messages; can be turned off in the account page or with the link in each message
+    service_reminders = models.BooleanField(default=True)
+
     # Profile photo: a small square JPEG kept in the database (so it works on hosts without a
     # disk), served at /api/avatars/<token>.jpg. A new token per upload changes the address.
     avatar = models.BinaryField(null=True, blank=True, editable=False)
@@ -64,9 +71,6 @@ class CustomerProfile(models.Model):
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name="customer_profile"
     )
-    address = models.TextField(blank=True, default="")
-    latitude = models.FloatField(null=True, blank=True)
-    longitude = models.FloatField(null=True, blank=True)
 
     def __str__(self):
         return f"Customer Profile: {self.user.email}"
@@ -298,7 +302,8 @@ class ServiceCenter(models.Model):
     email = models.EmailField()
     latitude = models.FloatField(default=12.9716)
     longitude = models.FloatField(default=77.5946)
-    rating = models.FloatField(default=4.8)
+    # The average of real customer reviews, set when one is written; empty until then
+    rating = models.FloatField(null=True, blank=True, editable=False)
     # Pickups the center can handle in each time slot (roughly its number of drivers).
     slot_capacity = models.PositiveIntegerField(default=3)
     is_active = models.BooleanField(default=True)

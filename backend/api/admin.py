@@ -114,7 +114,7 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(CustomerProfile)
 class CustomerProfileAdmin(admin.ModelAdmin):
-    list_display = ["user", "latitude", "longitude"]
+    list_display = ["user"]
 
 
 @admin.register(CarBrand)

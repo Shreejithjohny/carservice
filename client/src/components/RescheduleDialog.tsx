@@ -4,6 +4,8 @@ import { useApi } from "../hooks/useApi";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { useLanguage } from "../hooks/useLanguage";
+import { Modal } from "./ui/Modal";
+import { SubmitButton } from "./ui/SubmitButton";
 import { Skeleton } from "./States";
 import { localDate } from "../utils/localDate";
 import type { Booking } from "../types";
@@ -39,12 +41,8 @@ export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ bookin
   }
 
   return (
-    <dialog
-      open
-      aria-labelledby="reschedule-title"
-      className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center bg-black/60 p-4 text-inherit backdrop-blur-sm"
-    >
-      <form className="glass w-full max-w-md space-y-4 rounded-3xl bg-white p-6 dark:bg-zinc-900" onSubmit={onSubmit}>
+    <Modal labelledBy="reschedule-title" onClose={onClose} className="w-full max-w-md rounded-3xl bg-white p-6 dark:bg-zinc-900">
+      <form className="space-y-4" onSubmit={onSubmit}>
         <div className="flex items-center justify-between">
           <h2 id="reschedule-title" className="text-lg font-extrabold">{t("track.reschedule")}</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">
@@ -66,7 +64,7 @@ export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ bookin
             }}
           />
         </label>
-        <div className="text-xs font-semibold text-zinc-500">
+        <div data-handoff className="relative text-xs font-semibold text-zinc-500">
           <span className="mb-1.5 block">{t("book.slot")}</span>
           {loading ? (
             <Skeleton className="h-20" />
@@ -79,13 +77,14 @@ export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ bookin
                     key={s.time}
                     type="button"
                     disabled={s.is_full || current}
+                    aria-pressed={chosen?.time === s.time}
                     onClick={() => setTime(s.time)}
                     className={`rounded-2xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       chosen?.time === s.time ? "border-brand bg-brand/10 text-brand-fg" : "border-zinc-200 hover:border-zinc-400 dark:border-zinc-700"
                     }`}
                   >
                     <span className="block text-sm font-bold">{s.label}</span>
-                    <span className={`text-[11px] ${current ? "text-zinc-500" : s.is_full ? "text-red-500" : "text-emerald-600"}`}>
+                    <span className={`text-[11px] ${current ? "text-zinc-500" : s.is_full ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                       {current ? t("track.currentSlot") : s.is_full ? t("book.full") : t("book.placesLeft", { n: s.available, cap: s.capacity })}
                     </span>
                   </button>
@@ -94,10 +93,8 @@ export function RescheduleDialog({ booking, onClose, onDone }: Readonly<{ bookin
             </div>
           )}
         </div>
-        <button disabled={busy || !chosen} type="submit" className="w-full rounded-2xl bg-brand py-3 text-sm font-semibold text-white disabled:opacity-50">
-          {busy ? "…" : t("track.rescheduleConfirm")}
-        </button>
+        <SubmitButton busy={busy} disabled={!chosen}>{t("track.rescheduleConfirm")}</SubmitButton>
       </form>
-    </dialog>
+    </Modal>
   );
 }

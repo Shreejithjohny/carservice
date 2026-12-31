@@ -2,6 +2,8 @@ import { useState, FormEvent } from "react";
 import { useApi } from "../hooks/useApi";
 import { api, ApiError } from "../services/api";
 import { onceKeys } from "../services/once";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { TapPill } from "../components/ui/TapPill";
 import { LoadMore } from "../components/LoadMore";
 import { useToast } from "../hooks/useToast";
 import { Skeleton, Empty } from "../components/States";
@@ -181,7 +183,7 @@ export function MechanicDashboard() {
                   <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand-fg">
                     {b.status}
                   </span>
-                  <p className="text-sm font-extrabold text-emerald-600 mt-1">
+                  <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
                     Est: ₹{Number(b.estimated_cost || 0).toLocaleString("en-IN")}
                   </p>
                 </div>
@@ -251,27 +253,36 @@ export function MechanicDashboard() {
                   {/* Section Switcher Tabs */}
                   <div className="flex flex-wrap gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
                     <button
+                      type="button"
+                      aria-pressed={activeSection === "inspection"}
                       onClick={() => setActiveSection("inspection")}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold flex items-center gap-1 ${
-                        activeSection === "inspection" ? "bg-brand text-white" : "bg-zinc-200 dark:bg-zinc-800"
+                      className={`relative isolate flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                        activeSection === "inspection" ? "text-white" : "bg-zinc-200 dark:bg-zinc-800"
                       }`}
                     >
+                      {activeSection === "inspection" && <TapPill group="mechanic-tool" className="rounded-xl bg-brand" />}
                       <ClipboardCheck size={14} /> Digital Inspection
                     </button>
                     <button
+                      type="button"
+                      aria-pressed={activeSection === "evidence"}
                       onClick={() => setActiveSection("evidence")}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold flex items-center gap-1 ${
-                        activeSection === "evidence" ? "bg-brand text-white" : "bg-zinc-200 dark:bg-zinc-800"
+                      className={`relative isolate flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                        activeSection === "evidence" ? "text-white" : "bg-zinc-200 dark:bg-zinc-800"
                       }`}
                     >
+                      {activeSection === "evidence" && <TapPill group="mechanic-tool" className="rounded-xl bg-brand" />}
                       <Camera size={14} /> Photo / Video Evidence
                     </button>
                     <button
+                      type="button"
+                      aria-pressed={activeSection === "repair"}
                       onClick={() => setActiveSection("repair")}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold flex items-center gap-1 ${
-                        activeSection === "repair" ? "bg-brand text-white" : "bg-zinc-200 dark:bg-zinc-800"
+                      className={`relative isolate flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                        activeSection === "repair" ? "text-white" : "bg-zinc-200 dark:bg-zinc-800"
                       }`}
                     >
+                      {activeSection === "repair" && <TapPill group="mechanic-tool" className="rounded-xl bg-brand" />}
                       <PlusCircle size={14} /> Additional Repair Request
                     </button>
                   </div>
@@ -312,10 +323,10 @@ export function MechanicDashboard() {
                             value={severity}
                             onChange={(e) => setSeverity(e.target.value)}
                           >
-                            <option value="LOW">LOW — Minor Wear</option>
-                            <option value="MEDIUM">MEDIUM — Moderate Issue</option>
-                            <option value="HIGH">HIGH — Urgent Repair</option>
-                            <option value="CRITICAL">CRITICAL — Safety Risk</option>
+                            <option value="LOW">LOW: Minor Wear</option>
+                            <option value="MEDIUM">MEDIUM: Moderate Issue</option>
+                            <option value="HIGH">HIGH: Urgent Repair</option>
+                            <option value="CRITICAL">CRITICAL: Safety Risk</option>
                           </select>
                         </label>
 
@@ -330,13 +341,9 @@ export function MechanicDashboard() {
                         </label>
                       </div>
 
-                      <button
-                        disabled={submittingInspection}
-                        type="submit"
-                        className="w-full rounded-2xl bg-brand py-2.5 font-bold text-white hover:bg-brand-hover"
-                      >
-                        {submittingInspection ? "Submitting..." : "Save Digital Inspection"}
-                      </button>
+                      <SubmitButton busy={submittingInspection} busyLabel="Submitting..." className="w-full rounded-2xl py-2.5 text-xs">
+                        Save Digital Inspection
+                      </SubmitButton>
                     </form>
                   )}
 
@@ -381,13 +388,9 @@ export function MechanicDashboard() {
                         />
                       </label>
 
-                      <button
-                        disabled={submittingEvidence}
-                        type="submit"
-                        className="w-full rounded-2xl bg-blue-600 py-2.5 font-bold text-white hover:bg-blue-700"
-                      >
-                        {submittingEvidence ? "Uploading..." : "Save Media Evidence"}
-                      </button>
+                      <SubmitButton busy={submittingEvidence} busyLabel="Uploading..." className="w-full rounded-2xl py-2.5 text-xs">
+                        Save Media Evidence
+                      </SubmitButton>
                     </form>
                   )}
 
@@ -440,13 +443,9 @@ export function MechanicDashboard() {
                         />
                       </label>
 
-                      <button
-                        disabled={submittingRepair}
-                        type="submit"
-                        className="w-full rounded-2xl bg-amber-600 py-2.5 font-bold text-white hover:bg-amber-700"
-                      >
-                        {submittingRepair ? "Sending Request..." : "Send Request for Customer Approval"}
-                      </button>
+                      <SubmitButton busy={submittingRepair} busyLabel="Sending Request..." className="w-full rounded-2xl py-2.5 text-xs">
+                        Send Request for Customer Approval
+                      </SubmitButton>
                     </form>
                   )}
                 </div>
