@@ -1,4 +1,3 @@
-from datetime import date
 from django.utils import timezone
 from .models import Vehicle, CarHealthScore, ServiceBooking, ServiceInspection, RepairRequest, RepairRequestStatus
 
@@ -41,7 +40,7 @@ def recalculate_car_health_score(vehicle: Vehicle) -> CarHealthScore:
     warning_penalty = (warning_issues + pending_repairs) * 10
 
     # Age penalty
-    current_year = date.today().year
+    current_year = timezone.localdate().year
     vehicle_year = vehicle.year or current_year
     age = max(0, current_year - vehicle_year)
     age_penalty = max(0, (age - 3) * 2)

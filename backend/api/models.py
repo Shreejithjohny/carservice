@@ -1,6 +1,7 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
-from django.contrib.auth.models import AbstractUser
+from django.db import models, transaction
+from django.db.models.functions import Upper
+from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 import uuid
@@ -15,7 +16,15 @@ class UserRole(models.TextChoices):
     ADMIN = "ADMIN", _("Admin")
 
 
+class UserManager(DjangoUserManager):
+    def get_queryset(self):
+        # The photo is loaded only where it is used, not with every request and list row
+        return super().get_queryset().defer("avatar")
+
+
 class User(AbstractUser):
+    objects = UserManager()
+
     role = models.CharField(
         max_length=30, choices=UserRole.choices, default=UserRole.CUSTOMER
     )
@@ -43,6 +52,9 @@ class User(AbstractUser):
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
+
+    class Meta(AbstractUser.Meta):
+        indexes = [models.Index(Upper("email"), name="user_email_any_case")]  # sign-in ignores upper/lower case
 
     def __str__(self):
         return f"{self.email} ({self.role})"
@@ -145,7 +157,59 @@ class CarVariant(models.Model):
         return f"{self.model.brand.name} {self.model.name} {self.name}"
 
 
-class Vehicle(models.Model):
+class NumberSequence(models.Model):
+    """The last number given out, e.g. for booking references of one year."""
+
+    name = models.CharField(max_length=30, unique=True)
+    value = models.PositiveIntegerField(default=0)
+
+    @classmethod
+    def next(cls, prefix, existing) -> int:
+        """
+        The next number for `prefix` (such as "SDV-2026-"). The locked row makes simultaneous requests
+        queue up, so two can't get the same number, and a deleted record's number is never reused.
+        `existing` is only read the first time: the numbers already in use.
+        """
+        with transaction.atomic():
+            row = cls.objects.select_for_update().filter(name=prefix).first()
+            if row is None:
+                used = [int(text.rsplit("-", 1)[-1]) for text in existing if text.rsplit("-", 1)[-1].isdigit()]
+                cls.objects.get_or_create(name=prefix, defaults={"value": max(used, default=0)})
+                row = cls.objects.select_for_update().get(name=prefix)
+            row.value += 1
+            row.save(update_fields=["value"])
+            return row.value
+
+
+class NotDeletedManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at=None)
+
+
+class SoftDeleteModel(models.Model):
+    """
+    "Deleting" only hides the record: `objects` leaves it out, `all_objects` has everything. An admin
+    can restore it in the Django admin site. Invoices and payments that point to it stay readable.
+    """
+
+    deleted_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    objects = NotDeletedManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        abstract = True
+
+    def soft_delete(self):
+        self.deleted_at = timezone.now()
+        self.save()
+
+    def restore(self):
+        self.deleted_at = None
+        self.save()
+
+
+class Vehicle(SoftDeleteModel):
     class FuelType(models.TextChoices):
         PETROL = "Petrol", _("Petrol")
         DIESEL = "Diesel", _("Diesel")
@@ -173,7 +237,9 @@ class Vehicle(models.Model):
     fuel_type = models.CharField(
         max_length=20, choices=FuelType.choices, default=FuelType.PETROL
     )
-    registration_number = models.CharField(max_length=20, unique=True)
+    registration_number = models.CharField(max_length=20, db_index=True)
+    # The same number while the car is active, empty once deleted, so that the car can be added again
+    active_registration = models.CharField(max_length=20, unique=True, null=True, editable=False)
     color = models.CharField(max_length=30, blank=True, default="")
     # Latest odometer reading we know of (from the customer or a driver's pickup/delivery reading).
     odometer_km = models.PositiveIntegerField(null=True, blank=True)
@@ -194,6 +260,7 @@ class Vehicle(models.Model):
                 self.fuel_type = self.car_variant.fuel_type
         if not self.nickname:
             self.nickname = f"{self.brand} {self.model}".strip() or "My Vehicle"
+        self.active_registration = None if self.deleted_at else self.registration_number
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -203,7 +270,7 @@ class Vehicle(models.Model):
 class ServiceType(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, default="")
-    base_price = models.DecimalField(max_digits=10, decimal_places=2)
+    base_price = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
     estimated_duration = models.CharField(max_length=50, default="2 hours")
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -297,7 +364,7 @@ class BookingStatus(models.TextChoices):
     CANCELLED = "Cancelled", _("Cancelled")
 
 
-class ServiceBooking(models.Model):
+class ServiceBooking(SoftDeleteModel):
     booking_reference = models.CharField(max_length=30, unique=True, null=True, blank=True, editable=False)
     booking_id = models.CharField(max_length=30, unique=True, editable=False)
     customer = models.ForeignKey(
@@ -383,19 +450,10 @@ class ServiceBooking(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.booking_reference:
-            year = timezone.now().year
-            last_booking = ServiceBooking.objects.filter(
-                booking_reference__startswith=f"SDV-{year}-"
-            ).order_by("-id").first()
-            if last_booking and last_booking.booking_reference:
-                try:
-                    last_num = int(last_booking.booking_reference.split("-")[-1])
-                    seq = last_num + 1
-                except ValueError:
-                    seq = ServiceBooking.objects.count() + 1
-            else:
-                seq = 1
-            self.booking_reference = f"SDV-{year}-{seq:06d}"
+            prefix = f"SDV-{timezone.localdate().year}-"
+            used = ServiceBooking.all_objects.filter(booking_reference__startswith=prefix)
+            number = NumberSequence.next(prefix, used.values_list("booking_reference", flat=True))
+            self.booking_reference = f"{prefix}{number:06d}"
         if not self.booking_id:
             self.booking_id = self.booking_reference
         if self.service_type:
@@ -407,6 +465,15 @@ class ServiceBooking(models.Model):
 
     def __str__(self):
         return f"{self.booking_reference} - {self.status}"
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["-created_at"], name="booking_newest"),
+            models.Index(fields=["customer", "-created_at"], name="booking_customer_newest"),
+            models.Index(fields=["assigned_driver", "-created_at"], name="booking_driver_newest"),
+            models.Index(fields=["assigned_mechanic", "-created_at"], name="booking_mechanic_newest"),
+            models.Index(fields=["service_center", "preferred_date"], name="booking_center_day"),  # free slots
+        ]
 
 
 class PickupAssignment(models.Model):
@@ -447,6 +514,10 @@ class DriverLocation(models.Model):
 
     class Meta:
         ordering = ["-timestamp"]
+        indexes = [  # the largest table: a point every few seconds per trip
+            models.Index(fields=["booking", "-timestamp"], name="gps_booking_newest"),
+            models.Index(fields=["driver", "-timestamp"], name="gps_driver_newest"),
+        ]
 
     def __str__(self):
         return f"Loc for {self.booking.booking_reference} by {self.driver.email} at {self.timestamp}"
@@ -720,6 +791,10 @@ class Invoice(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["-created_at"], name="invoice_newest"),
+            models.Index(fields=["customer", "-created_at"], name="invoice_customer_newest"),
+        ]
 
     def save(self, *args, **kwargs):
         if self.booking:
@@ -731,19 +806,10 @@ class Invoice(models.Model):
                 self.service_center = self.booking.service_center
 
         if not self.invoice_number:
-            year = timezone.now().year
-            last_inv = Invoice.objects.filter(
-                invoice_number__startswith=f"SDV-INV-{year}-"
-            ).order_by("-id").first()
-            if last_inv and last_inv.invoice_number:
-                try:
-                    last_num = int(last_inv.invoice_number.split("-")[-1])
-                    seq = last_num + 1
-                except ValueError:
-                    seq = Invoice.objects.count() + 1
-            else:
-                seq = 1
-            self.invoice_number = f"SDV-INV-{year}-{seq:06d}"
+            prefix = f"SDV-INV-{timezone.localdate().year}-"
+            used = Invoice.objects.filter(invoice_number__startswith=prefix)
+            number = NumberSequence.next(prefix, used.values_list("invoice_number", flat=True))
+            self.invoice_number = f"{prefix}{number:06d}"
 
         # Keep synchronized
         if self.subtotal and not self.base_amount:
@@ -935,6 +1001,7 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "-created_at"], name="notification_user_newest")]
 
     def save(self, *args, **kwargs):
         if self.message and not self.body:
@@ -989,9 +1056,9 @@ class Coupon(models.Model):
         help_text="Percent (e.g. 10) or rupees (e.g. 200), depending on the type",
     )
     max_discount = models.DecimalField(
-        max_digits=10, decimal_places=2, null=True, blank=True, help_text="Cap in rupees for percent coupons (optional)"
+        max_digits=10, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)], help_text="Cap in rupees for percent coupons (optional)"
     )
-    min_order = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text="Smallest package price it works on")
+    min_order = models.DecimalField(max_digits=10, decimal_places=2, default=0, validators=[MinValueValidator(0)], help_text="Smallest package price it works on")
     valid_from = models.DateField(null=True, blank=True)
     valid_until = models.DateField(null=True, blank=True)
     usage_limit = models.PositiveIntegerField(null=True, blank=True, help_text="Total uses allowed (empty = unlimited)")
@@ -1022,3 +1089,45 @@ class PushSubscription(models.Model):
 
     def __str__(self):
         return f"Push subscription of {self.user.email}"
+
+
+class RevokedSession(models.Model):
+    """A signed-out session's token id, kept until the token would have expired by itself."""
+
+    jti = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    def __str__(self):
+        return self.jti
+
+
+class IdempotencyKey(models.Model):
+    """One "do this once" request and its answer; see api/idempotency.py. Kept for a day."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=64)
+    fingerprint = models.CharField(max_length=64)  # of the address and body, so a key can't be reused for something else
+    status_code = models.PositiveSmallIntegerField(null=True)  # empty while the request is running
+    response = models.JSONField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="unique_idempotency_key")]
+
+
+class AuditEvent(models.Model):
+    """Who did something sensitive, and when; see api/audit.py. Read-only in the Django admin site."""
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    event = models.CharField(max_length=50, db_index=True)
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+    target = models.CharField(max_length=100, blank=True, default="")
+    ip_address = models.GenericIPAddressField(null=True)
+    request_id = models.CharField(max_length=32, blank=True, default="")
+    details = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.event} {self.target}".strip()

@@ -8,12 +8,13 @@ import { useLanguage } from "../hooks/useLanguage";
 import { useAuth } from "../hooks/useAuth";
 import { Skeleton } from "../components/States";
 import { GoogleLocationPicker } from "../components/GoogleLocationPicker";
+import { onceKeys } from "../services/once";
+import { localDate } from "../utils/localDate";
 import type { Vehicle, ServiceType, ServiceCenter, Booking } from "../types";
 
-const defaultTomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-const DEFAULT_DATE = defaultTomorrow.toISOString().split("T")[0];
+const DEFAULT_DATE = localDate(1);
 
-const MAX_DATE = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+const MAX_DATE = localDate(30);
 
 /** 1,999 for whole rupees, 199.90 when there are paise. */
 function inr(value: number | string) {
@@ -31,6 +32,7 @@ interface SlotInfo {
 }
 
 export function Book() {
+  const [once] = useState(onceKeys);
   const { data: vehicles, loading: loadingVehicles } = useApi<Vehicle[]>("/api/vehicles/");
   const { data: serviceTypes, loading: loadingServices } = useApi<ServiceType[]>("/api/service-types/");
   const { data: serviceCenters, loading: loadingCenters } = useApi<ServiceCenter[]>("/api/service-centers/");
@@ -143,8 +145,10 @@ export function Book() {
 
       const res = await api<Booking>("/api/bookings/", {
         method: "POST",
+        headers: once.headers(JSON.stringify(payload)),
         body: JSON.stringify(payload),
       });
+      once.done();
 
       push({ title: t("book.success") });
       setConfirmedBooking(res);
@@ -350,7 +354,7 @@ export function Book() {
             className="w-full rounded-2xl border border-zinc-200 px-4 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
             value={preferredDate}
             onChange={(e) => setPreferredDate(e.target.value)}
-            min={new Date().toISOString().split("T")[0]}
+            min={localDate()}
             max={MAX_DATE}
             required
           />

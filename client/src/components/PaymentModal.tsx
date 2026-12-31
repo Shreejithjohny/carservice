@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { CreditCard, Smartphone, X } from "lucide-react";
 import { api, ApiError } from "../services/api";
+import { onceKeys } from "../services/once";
 import { useToast } from "../hooks/useToast";
 import type { Invoice, Payment } from "../types";
 
@@ -149,6 +150,7 @@ function RazorpayPaymentModal({ invoice, onClose, onPaid }: Props) {
 
 function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
   const { push } = useToast();
+  const [once] = useState(onceKeys);
   const [method, setMethod] = useState<"UPI" | "CARD">("UPI");
   const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
@@ -163,7 +165,12 @@ function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
     setError("");
     try {
       const body = method === "UPI" ? { method, upi_id: upiId } : { method, card_number: cardNumber, card_expiry: cardExpiry };
-      const res = await api<PayResponse>(`/api/invoices/${invoice.id}/pay/`, { method: "POST", body: JSON.stringify(body) });
+      const res = await api<PayResponse>(`/api/invoices/${invoice.id}/pay/`, {
+        method: "POST",
+        headers: once.headers(JSON.stringify(body)),
+        body: JSON.stringify(body),
+      });
+      once.done();
       push({ title: `Payment successful · ${res.payment.transaction_id}` });
       onPaid(res.invoice, res.payment);
     } catch (err) {

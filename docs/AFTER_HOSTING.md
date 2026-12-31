@@ -44,6 +44,7 @@ or keys; nobody else can do them.
 - [ ] Add your real service centers, packages and coupons at `/django-admin/`.
 
 ## Safety
-- [ ] Database backups switched on at your host.
+- [ ] Database backups switched on at your host, and one test restore done (`docs/BACKUP.md`).
+- [ ] Uptime monitor on `/health`, and the daily job running (`docs/DEPLOY.md`, section 7).
 - [ ] Uploaded photos on a persistent disk (`MEDIA_ROOT`), see `docs/DEPLOY.md`.
 - [ ] `DEBUG=False` and `OTP_BYPASS=False` (the server refuses to start otherwise).

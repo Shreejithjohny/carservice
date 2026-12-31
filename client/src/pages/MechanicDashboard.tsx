@@ -1,6 +1,8 @@
 import { useState, FormEvent } from "react";
 import { useApi } from "../hooks/useApi";
 import { api, ApiError } from "../services/api";
+import { onceKeys } from "../services/once";
+import { LoadMore } from "../components/LoadMore";
 import { useToast } from "../hooks/useToast";
 import { Skeleton, Empty } from "../components/States";
 import { Wrench, ClipboardCheck, Camera, PlusCircle, Sparkles } from "lucide-react";
@@ -11,8 +13,9 @@ import type { Booking } from "../types";
 const AT_WORKSHOP = ["Vehicle Picked Up", "In Service", "Inspection", "Repair Approval Required"];
 
 export function MechanicDashboard() {
-  const { data: jobs, loading, reload } = useApi<Booking[]>("/api/mechanic/jobs/");
+  const { data: jobs, loading, reload, more } = useApi<Booking[]>("/api/mechanic/jobs/");
   const { push } = useToast();
+  const [once] = useState(onceKeys);
 
   const [activeJob, setActiveJob] = useState<Booking | null>(null);
   const [activeSection, setActiveSection] = useState<"inspection" | "evidence" | "repair">("inspection");
@@ -120,16 +123,15 @@ export function MechanicDashboard() {
 
     setSubmittingRepair(true);
     try {
-      await api("/api/repair-requests/", {
-        method: "POST",
-        body: JSON.stringify({
-          booking: bId,
-          issue_title: repairTitle,
-          description: repairDesc,
-          additional_cost: parseFloat(repairCost) || 0,
-          estimated_cost: parseFloat(repairCost) || 0,
-        }),
+      const body = JSON.stringify({
+        booking: bId,
+        issue_title: repairTitle,
+        description: repairDesc,
+        additional_cost: parseFloat(repairCost) || 0,
+        estimated_cost: parseFloat(repairCost) || 0,
       });
+      await api("/api/repair-requests/", { method: "POST", headers: once.headers(body), body });
+      once.done();
       push({ title: "Additional repair request sent for customer approval!" });
       setRepairTitle("");
       setRepairDesc("");
@@ -453,6 +455,8 @@ export function MechanicDashboard() {
           );
         })}
       </div>
+
+      <LoadMore more={more} shown={jobs.length} />
 
       {showAiModal && activeJob && (
         <AICostEstimatorModal

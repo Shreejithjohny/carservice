@@ -7,19 +7,13 @@ request per second and an identifying User-Agent. All requests go through here s
 across users and repeated routes come from the cache. For heavier use, run your own OSRM server
 and set ROUTING_URL. Durations are free-flow times: OSRM has no live traffic.
 """
-import json
-import threading
-import time
-import urllib.request
-
 from django.conf import settings
 from django.core.cache import cache
 
+from .external import ExternalServiceError, fetch_json
+
 DEFAULT_ROUTING_URL = "https://router.project-osrm.org"
 CACHE_SECONDS = 10 * 60
-
-_lock = threading.Lock()
-_last_request_at = 0.0
 
 
 class RoutingError(Exception):
@@ -27,21 +21,15 @@ class RoutingError(Exception):
 
 
 def _fetch(url: str) -> dict:
-    global _last_request_at
-    request = urllib.request.Request(url, headers={
-        "User-Agent": getattr(settings, "GEOCODER_USER_AGENT", "DoorStep car service (student project)"),
-    })
-    with _lock:  # at most one request per second, across all users of this server
-        wait = 1.0 - (time.monotonic() - _last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            with urllib.request.urlopen(request, timeout=6) as response:
-                return json.loads(response.read().decode())
-        except Exception as exc:
-            raise RoutingError("Road routes are unavailable right now.") from exc
-        finally:
-            _last_request_at = time.monotonic()
+    try:
+        return fetch_json(
+            "osrm",
+            url,
+            {"User-Agent": getattr(settings, "GEOCODER_USER_AGENT", "DoorStep car service (student project)")},
+            one_per_second=True,
+        )
+    except ExternalServiceError as exc:
+        raise RoutingError("Road routes are unavailable right now.") from exc
 
 
 def driving_route(from_lat: float, from_lng: float, to_lat: float, to_lng: float) -> dict:

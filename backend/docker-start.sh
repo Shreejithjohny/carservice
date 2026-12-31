@@ -29,8 +29,5 @@ if [ "${LOAD_SAMPLE_DATA:-False}" = "True" ]; then
   python manage.py seed_vehicle_catalog
   python manage.py seed_service_data
 fi
-exec gunicorn config.wsgi \
-  --bind "0.0.0.0:${PORT:-8000}" \
-  --workers "${WEB_CONCURRENCY:-2}" \
-  --timeout 60 \
-  --access-logfile -
+# Port, processes, threads and shutdown: gunicorn.conf.py. `exec` lets it receive the host's stop signal.
+exec gunicorn config.wsgi

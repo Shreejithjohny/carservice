@@ -8,8 +8,8 @@ client/e2e/.data
 client/coverage
 **/__pycache__
 **/*.pyc
-backend/.env
-client/.env
+**/.env
+**/.env.*
 **/*.sqlite3
 backend/media
 backend/staticfiles

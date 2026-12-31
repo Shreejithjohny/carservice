@@ -1,8 +1,10 @@
+import logging
 import math
 import os
-import urllib.parse
-import json
-import urllib.request
+
+from .external import ExternalServiceError, fetch_json
+
+logger = logging.getLogger(__name__)
 
 
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -47,24 +49,17 @@ def get_route_info(origin_lat: float, origin_lng: float, dest_lat: float, dest_l
     if api_key:
         try:
             url = f"https://maps.googleapis.com/maps/api/distancematrix/json?origins={origin_lat},{origin_lng}&destinations={dest_lat},{dest_lng}&key={api_key}"
-            req = urllib.request.Request(url, headers={"User-Agent": "SmartDoorstepBackend/1.0"})
-            with urllib.request.urlopen(req, timeout=3) as response:
-                if response.status == 200:
-                    data = json.loads(response.read().decode())
-                    if data.get("status") == "OK" and data.get("rows"):
-                        elements = data["rows"][0].get("elements", [])
-                        if elements and elements[0].get("status") == "OK":
-                            dist_meters = elements[0]["distance"]["value"]
-                            duration_seconds = elements[0]["duration"]["value"]
-                            dist_km = round(dist_meters / 1000.0, 2)
-                            duration_mins = max(1, math.ceil(duration_seconds / 60.0))
-                            return {
-                                "distance_km": dist_km,
-                                "duration_minutes": duration_mins,
-                                "source": "google_maps_api",
-                            }
-        except Exception:
-            pass  # Fall through to Haversine fallback
+            data = fetch_json("google-distance", url, {"User-Agent": "SmartDoorstepBackend/1.0"}, timeout=3)
+            if data.get("status") == "OK" and data.get("rows"):
+                elements = data["rows"][0].get("elements", [])
+                if elements and elements[0].get("status") == "OK":
+                    return {
+                        "distance_km": round(elements[0]["distance"]["value"] / 1000.0, 2),
+                        "duration_minutes": max(1, math.ceil(elements[0]["duration"]["value"] / 60.0)),
+                        "source": "google_maps_api",
+                    }
+        except (ExternalServiceError, KeyError, TypeError, AttributeError) as exc:
+            logger.warning("Google distance lookup failed (%s); using the straight-line estimate", type(exc).__name__)
 
     # Fallback using Haversine calculation
     dist_km = haversine_distance(origin_lat, origin_lng, dest_lat, dest_lng)

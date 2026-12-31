@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useApi } from "../hooks/useApi";
+import { LoadMore } from "../components/LoadMore";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { useAuth } from "../hooks/useAuth";
@@ -19,7 +20,7 @@ const GPS_STAGE = [...PICKUP_STAGE, "Vehicle Picked Up", "Out for Delivery"];
 type OtpKind = "handover" | "delivery";
 
 export function DriverDashboard() {
-  const { data: pickups, loading, reload } = useApi<Booking[]>("/api/driver/pickups/");
+  const { data: pickups, loading, reload, more } = useApi<Booking[]>("/api/driver/pickups/");
   const { push } = useToast();
 
   const [otpModalBooking, setOtpModalBooking] = useState<Booking | null>(null);
@@ -255,6 +256,8 @@ export function DriverDashboard() {
           );
         })}
       </div>
+
+      <LoadMore more={more} shown={pickups.length} />
     </div>
   );
 }

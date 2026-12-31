@@ -17,6 +17,8 @@ import math
 from decimal import Decimal
 
 import numpy as np
+from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from .ai_cost_service import DEFAULT_HOURLY_LABOR_RATE, FallbackRuleBasedEstimator
@@ -56,6 +58,9 @@ def training_rows():
     repairs = (
         RepairRequest.objects.filter(status=RepairRequestStatus.APPROVED, booking__status=BookingStatus.COMPLETED)
         .select_related("booking__vehicle", "booking__service_type")
+        .annotate(severity=Subquery(
+            ServiceInspection.objects.filter(booking=OuterRef("booking")).order_by("-created_at").values("severity")[:1]
+        ))
     )
     rows = []
     for r in repairs:
@@ -63,8 +68,7 @@ def training_rows():
         if cost <= 0:
             continue
         booking = r.booking
-        inspection = ServiceInspection.objects.filter(booking=booking).order_by("-created_at").first()
-        severity = inspection.severity if inspection else "MEDIUM"
+        severity = r.severity or "MEDIUM"
         age = booking.created_at.year - (booking.vehicle.year or booking.created_at.year)
         base = float(booking.service_type.base_price) if booking.service_type else DEFAULT_BASE_PRICE
         rows.append({
@@ -152,19 +156,20 @@ def train_cost_model(min_samples=MIN_TRAINING_SAMPLES):
     model = RidgeModel().fit(X, np.log(y))
     synthetic_share = round(100 * sum(r["synthetic"] for r in rows) / len(rows), 1)
 
-    CostModel.objects.filter(is_active=True).update(is_active=False)
-    return CostModel.objects.create(
-        n_samples=len(rows),
-        synthetic_share=synthetic_share,
-        features=FEATURES,
-        weights=model.weights.tolist(),
-        feature_mean=model.mean.tolist(),
-        feature_std=model.std.tolist(),
-        residual_q10=cv["residual_q10"],
-        residual_q90=cv["residual_q90"],
-        metrics={k: cv[k] for k in ("ml", "rule_based", "interval_coverage")},
-        is_active=True,
-    )
+    with transaction.atomic():  # an estimate made right now still finds an active model
+        CostModel.objects.filter(is_active=True).update(is_active=False)
+        return CostModel.objects.create(
+            n_samples=len(rows),
+            synthetic_share=synthetic_share,
+            features=FEATURES,
+            weights=model.weights.tolist(),
+            feature_mean=model.mean.tolist(),
+            feature_std=model.std.tolist(),
+            residual_q10=cv["residual_q10"],
+            residual_q90=cv["residual_q90"],
+            metrics={k: cv[k] for k in ("ml", "rule_based", "interval_coverage")},
+            is_active=True,
+        )
 
 
 def active_model():

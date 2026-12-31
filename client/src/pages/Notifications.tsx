@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Empty, Skeleton } from "../components/States";
 import { useApi } from "../hooks/useApi";
+import { LoadMore } from "../components/LoadMore";
 import { api } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { Bell, CheckCheck, Clock, CheckCircle2, ShieldAlert, Car, Wrench, Receipt, CalendarClock } from "lucide-react";
 import type { NotificationItem } from "../types";
 
 export function Notifications() {
-  const { data, loading, error, reload } = useApi<NotificationItem[]>("/api/notifications/");
+  const { data, loading, error, reload, more } = useApi<NotificationItem[]>("/api/notifications/");
   const { push } = useToast();
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -34,7 +35,7 @@ export function Notifications() {
     }
   }
 
-  if (loading) return <Skeleton className="h-64" />;
+  if (loading && !data) return <Skeleton className="h-64" />;
   if (error) return <Empty title="Could not load notifications" hint={error} />;
   if (!data?.length) return <Empty title="No notifications yet" hint="Updates regarding your service, pickup, and invoice will appear here." />;
 
@@ -134,6 +135,7 @@ export function Notifications() {
           );
         })}
       </div>
+      <LoadMore more={more} shown={data.length} />
     </div>
   );
 }

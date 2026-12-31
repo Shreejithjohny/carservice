@@ -334,7 +334,5 @@ export interface AdminStats {
   };
 }
 
-export const TOKEN_KEY = "doorstep_token";
-export const REFRESH_TOKEN_KEY = "doorstep_refresh_token";
 export const USER_KEY = "doorstep_user";
 

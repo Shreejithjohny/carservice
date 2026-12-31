@@ -1,6 +1,11 @@
+import logging
 from decimal import Decimal
+from django.db import transaction
 from django.utils import timezone
 from .models import BookingStatus, Invoice, InvoiceItem, ServiceBooking, RepairRequestStatus
+
+
+logger = logging.getLogger(__name__)
 
 
 class InvoiceError(Exception):
@@ -10,6 +15,7 @@ class InvoiceError(Exception):
         self.status_code = status_code
 
 
+@transaction.atomic
 def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     """
     Generates or recalculates an itemized server-side Invoice for a ServiceBooking.
@@ -18,7 +24,8 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     """
     if booking.status != BookingStatus.COMPLETED:
         raise InvoiceError("Invoices can only be generated once the service is completed.", 400)
-    existing = Invoice.objects.filter(booking=booking).first()
+    # Locked, so a payment arriving right now can't be mixed with a recalculated total
+    existing = Invoice.objects.select_for_update().filter(booking=booking).first()
     if existing and existing.payment_status == Invoice.PaymentStatus.PAID:
         raise InvoiceError("This invoice is already paid and can no longer be changed.", 409)
 
@@ -152,14 +159,15 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     try:
         from .notification_service import send_notification
         from .models import NotificationType
-        send_notification(
-            user=booking.customer,
-            booking=booking,
-            notification_type=NotificationType.INVOICE_GENERATED,
-            title=f"Invoice #{invoice.invoice_number} Generated",
-            message=f"Your service invoice of ₹{grand_total:.2f} has been generated for vehicle {booking.vehicle.registration_number}.",
-        )
+        with transaction.atomic():
+            send_notification(
+                user=booking.customer,
+                booking=booking,
+                notification_type=NotificationType.INVOICE_GENERATED,
+                title=f"Invoice #{invoice.invoice_number} Generated",
+                message=f"Your service invoice of ₹{grand_total:.2f} has been generated for vehicle {booking.vehicle.registration_number}.",
+            )
     except Exception:
-        pass
+        logger.exception("Could not notify about invoice %s", invoice.pk)
 
     return invoice
