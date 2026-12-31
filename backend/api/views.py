@@ -90,6 +90,7 @@ from .health_service import recalculate_car_health_score
 from .notification_service import notify_admins, send_notification
 from .payment_service import PaymentError, pay_invoice, payment_gateway, refund_payment
 from . import razorpay_service
+from .pricing import package_price, package_prices
 from .coupon_service import CouponError, coupon_discount, find_coupon
 from .login_security import clear_wrong_passwords, is_locked, record_wrong_password
 from .push_service import is_push_service, push_enabled
@@ -1098,8 +1099,16 @@ def vehicle_detail(request, pk):
 def service_type_list(request):
     """
     GET /api/service-types/ -> List active service types
+    GET /api/service-types/?vehicle=<id> -> the packages for one of your cars, with `price` for that car
     """
     qs = ServiceType.objects.filter(active=True)
+    if "vehicle" in request.query_params:
+        vehicle = Vehicle.objects.filter(pk=as_id(request.query_params["vehicle"])).first()
+        if not vehicle or not request.user.is_authenticated or (vehicle.customer_id != request.user.pk and not is_admin(request.user)):
+            return Response({"error": "Vehicle not found."}, status=status.HTTP_404_NOT_FOUND)
+        prices = package_prices(vehicle, qs)
+        packages = [s for s in qs if s.pk in prices]
+        return Response(ServiceTypeSerializer(packages, many=True, context={"prices": prices}).data)
     return Response(cached_public("service-types", lambda: ServiceTypeSerializer(qs, many=True).data))
 
 
@@ -1156,23 +1165,27 @@ def notify_rescheduled(booking):
 @permission_classes([IsAuthenticated])
 def coupon_check(request):
     """
-    POST /api/coupons/check/  {"code", "service_type": id}
+    POST /api/coupons/check/  {"code", "service_type": id, "vehicle": id}
     Previews a coupon on a package for the signed-in customer. The booking re-checks it.
     """
     service_type = ServiceType.objects.filter(pk=as_id(request.data.get("service_type")), active=True).first()
     if not service_type:
         return Response({"error": "Choose a service package first."}, status=status.HTTP_400_BAD_REQUEST)
+    vehicle = Vehicle.objects.filter(pk=as_id(request.data.get("vehicle")), customer=request.user).first()
+    price = package_price(vehicle, service_type) if vehicle else None
+    if price is None:
+        return Response({"error": "Choose one of your cars and a package it can have."}, status=status.HTTP_400_BAD_REQUEST)
     try:
         coupon = find_coupon(str(request.data.get("code") or ""))
-        discount = coupon_discount(coupon, request.user, service_type.base_price)
+        discount = coupon_discount(coupon, request.user, price)
     except CouponError as exc:
         return Response({"error": exc.message}, status=status.HTTP_400_BAD_REQUEST)
     return Response({
         "code": coupon.code,
         "description": coupon.description,
         "discount": discount,
-        "price": service_type.base_price,
-        "final_price": service_type.base_price - discount,
+        "price": price,
+        "final_price": price - discount,
     })
 
 
@@ -1203,14 +1216,16 @@ def booking_list_create(request):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            # The price always comes from the chosen package, never from the client.
+            # The price always comes from the chosen package and car, never from the client.
             service_type = serializer.validated_data.get("service_type")
             service_center = serializer.validated_data.get("service_center")
             if not service_type or not service_type.active:
                 return Response({"error": "Choose an available service package."}, status=status.HTTP_400_BAD_REQUEST)
             if not service_center or not service_center.is_active:
                 return Response({"error": "Choose an available service center."}, status=status.HTTP_400_BAD_REQUEST)
-            est_cost = service_type.base_price
+            est_cost = package_price(vehicle, service_type)
+            if est_cost is None:
+                return Response({"error": "An electric car doesn't need this package. Choose another one."}, status=status.HTTP_400_BAD_REQUEST)
 
             # The driver calls this number at pickup: the one confirmed on the form, else the profile's
             contact_phone = serializer.validated_data.get("contact_phone") or ""
@@ -1233,6 +1248,7 @@ def booking_list_create(request):
                     discount = coupon_discount(coupon, request.user, est_cost)
                 return serializer.save(
                     customer=request.user,
+                    package_price=est_cost,
                     estimated_cost=est_cost,
                     status=BookingStatus.PENDING,
                     contact_phone=contact_phone,

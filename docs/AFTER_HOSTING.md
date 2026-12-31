@@ -42,6 +42,7 @@ or keys; nobody else can do them.
 - [ ] Old manager accounts cannot sign in. To bring one back:
       `python manage.py set_user_role someone@example.com ADMIN` (or `DRIVER`, `MECHANIC`, `CUSTOMER`).
 - [ ] Add your real service centers, packages and coupons at `/django-admin/`.
+- [ ] Check the prices per car under **Service prices** with your workshop. They start from published market prices ([PRICES.md](PRICES.md)).
 
 ## Safety
 - [ ] Go through `docs/PRE_LAUNCH_CHECKLIST.md` (5 minutes) before every deploy.

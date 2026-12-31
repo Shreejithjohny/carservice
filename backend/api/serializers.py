@@ -297,6 +297,12 @@ class VehicleSerializer(ModelSerializer):
 
 
 class ServiceTypeSerializer(ModelSerializer):
+    price = serializers.SerializerMethodField()
+
+    def get_price(self, obj):
+        """For the car in question when there is one (context "prices"), else the general price."""
+        return str(self.context.get("prices", {}).get(obj.pk, obj.base_price))
+
     class Meta:
         model = ServiceType
         fields = [
@@ -304,6 +310,8 @@ class ServiceTypeSerializer(ModelSerializer):
             "name",
             "description",
             "base_price",
+            "price",
+            "for_electric",
             "estimated_duration",
             "active",
             "created_at",
@@ -457,6 +465,7 @@ class ServiceBookingSerializer(ModelSerializer):
             "contact_phone",
             "coupon_code",
             "coupon_discount",
+            "package_price",
             "estimated_cost",
             "estimated_total",
             "status",
@@ -478,6 +487,7 @@ class ServiceBookingSerializer(ModelSerializer):
             "booking_id",
             "customer",
             "coupon_discount",
+            "package_price",
             "handover_otp_verified",
             "delivery_otp_verified",
             "delivered_at",

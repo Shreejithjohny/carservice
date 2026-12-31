@@ -78,7 +78,9 @@ export interface ServiceType {
   id: number;
   name: string;
   description: string;
+  /** The general price; `price` is the one for the car asked about. */
   base_price: number | string;
+  price: number | string;
   estimated_duration: string;
   active: boolean;
 }

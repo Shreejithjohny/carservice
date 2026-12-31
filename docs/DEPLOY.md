@@ -128,7 +128,7 @@ python manage.py createsuperuser
 Add your service packages and service centers in the Django admin site at `/django-admin/`
 (the website's own admin area is at `/admin`). To load the sample packages and centers instead:
 ```bash
-python manage.py seed_vehicle_catalog && python manage.py seed_service_data
+python manage.py seed_vehicle_catalog && python manage.py seed_service_data  # in this order: prices belong to the car models
 ```
 Do **not** run `seed_demo_accounts` on a live site: it creates demo logins.
 

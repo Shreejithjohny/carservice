@@ -177,7 +177,6 @@ class Command(BaseCommand):
                 handover_otp=generate_otp_code(),
                 handover_otp_verified=False,
                 handover_otp_expires_at=timezone.now() + timedelta(days=1),
-                estimated_cost=2999.00,
             )
         else:
             booking = existing

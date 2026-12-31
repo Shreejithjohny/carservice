@@ -274,8 +274,10 @@ class Vehicle(SoftDeleteModel):
 class ServiceType(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, default="")
+    # Used only for cars without a price of their own (see ServicePrice)
     base_price = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
     estimated_duration = models.CharField(max_length=50, default="2 hours")
+    for_electric = models.BooleanField(default=True, help_text="Untick for work an electric car doesn't need, such as an oil change.")
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -285,6 +287,27 @@ class ServiceType(models.Model):
 
     def __str__(self):
         return f"{self.name} (₹{self.base_price})"
+
+
+class ServicePrice(models.Model):
+    """What a package costs for one car model, before GST."""
+
+    service_type = models.ForeignKey(ServiceType, on_delete=models.CASCADE, related_name="prices")
+    car_model = models.ForeignKey(CarModel, on_delete=models.CASCADE, related_name="service_prices")
+    fuel_type = models.CharField(
+        max_length=20, choices=Vehicle.FuelType.choices, blank=True, default="",
+        help_text="Leave empty for every fuel. A price with a fuel wins over one without.",
+    )
+    price = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(1)])
+
+    class Meta:
+        ordering = ["car_model__brand__name", "car_model__name", "service_type__name"]
+        constraints = [
+            models.UniqueConstraint(fields=["service_type", "car_model", "fuel_type"], name="one_price_per_service_and_car"),
+        ]
+
+    def __str__(self):
+        return f"{self.car_model}, {self.service_type.name}: ₹{self.price}"
 
 
 class ServiceCenter(models.Model):
@@ -416,6 +439,9 @@ class ServiceBooking(SoftDeleteModel):
     status = models.CharField(
         max_length=35, choices=BookingStatus.choices, default=BookingStatus.PENDING
     )
+    # The package's price for this car on the day of booking; later price changes don't touch it.
+    # Empty on bookings made before prices depended on the car
+    package_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, editable=False)
     estimated_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     estimated_cost_min = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     estimated_cost_max = models.DecimalField(max_digits=10, decimal_places=2, default=0)
@@ -464,8 +490,12 @@ class ServiceBooking(SoftDeleteModel):
         if self.service_type:
             if not self.service_type_name:
                 self.service_type_name = self.service_type.name
+            if self._state.adding and self.package_price is None:
+                from .pricing import package_price  # it needs the models above
+
+                self.package_price = package_price(self.vehicle, self.service_type)
             if not self.estimated_cost or self.estimated_cost == 0:
-                self.estimated_cost = self.service_type.base_price
+                self.estimated_cost = self.service_type.base_price if self.package_price is None else self.package_price
         super().save(*args, **kwargs)
 
     def __str__(self):
