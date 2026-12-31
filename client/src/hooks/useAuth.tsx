@@ -10,6 +10,9 @@ type SignInResponse = {
   user: User;
 };
 
+/** Ticked by the person when they create an account. */
+export type SignUpConsent = { accept_terms: boolean; confirm_adult: boolean };
+
 type AuthCtx = {
   user: User | null;
   loading: boolean;
@@ -20,9 +23,9 @@ type AuthCtx = {
   bypassLogin: (identifier?: string, role?: Role, name?: string) => Promise<User>;
   /** `role` is the sign-in tab used (e.g. "driver"); the server refuses accounts of another role. */
   passwordLogin: (identifier: string, password: string, role?: Role) => Promise<User>;
-  register: (details: { name: string; email: string; phone?: string; password: string }) => Promise<User>;
-  /** `credential` is the ID token from Google's button; `role` is the sign-in tab used. */
-  googleLogin: (credential: string, role?: Role) => Promise<User>;
+  register: (details: { name: string; email: string; phone?: string; password: string } & SignUpConsent) => Promise<User>;
+  /** `credential` is the ID token from Google's button; `role` is the sign-in tab used. `consent` is needed for a new account. */
+  googleLogin: (credential: string, role?: Role, consent?: SignUpConsent) => Promise<User>;
   /** `currentPassword` may be empty for accounts without one, or just after signing in with Google. */
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   logout: () => void;
@@ -136,10 +139,10 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
         });
         return finishSignIn(res, details.name);
       },
-      async googleLogin(credential, role) {
+      async googleLogin(credential, role, consent) {
         const res = await api<SignInResponse>("/api/auth/google/", {
           method: "POST",
-          body: JSON.stringify({ credential, role: role?.toUpperCase() }),
+          body: JSON.stringify({ credential, role: role?.toUpperCase(), ...consent }),
         });
         return finishSignIn(res);
       },

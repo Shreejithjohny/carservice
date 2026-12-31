@@ -20,13 +20,13 @@ test("an admin adds a driver, who can then sign in on the Driver tab", async ({ 
   await expect(created).toContainText("Ravi Kumar can now sign in as a driver");
   await expect(created).toContainText(`Password: ${password}`);
   const member = page.getByRole("listitem", { name: "Ravi Kumar" });
-  await expect(member.getByRole("button", { name: "On duty" })).toBeVisible();
-
+  const duty = member.getByRole("switch", { name: "On duty" });
+  await expect(duty).toBeChecked();
   // Off duty and back
-  await member.getByRole("button", { name: "On duty" }).click();
-  await expect(member.getByRole("button", { name: "Off duty" })).toBeVisible();
-  await member.getByRole("button", { name: "Off duty" }).click();
-  await expect(member.getByRole("button", { name: "On duty" })).toBeVisible();
+  await duty.click();
+  await expect(duty).not.toBeChecked();
+  await duty.click();
+  await expect(duty).toBeChecked();
 
   // The new driver signs in with those details
   await page.evaluate(() => localStorage.clear());

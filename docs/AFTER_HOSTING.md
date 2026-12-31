@@ -14,13 +14,13 @@ or keys; nobody else can do them.
 ## Business details and policies (you)
 - [ ] Set `BUSINESS_NAME`, `BUSINESS_LEGAL_NAME`, `BUSINESS_ADDRESS`, `BUSINESS_EMAIL`,
       `BUSINESS_PHONE`, `BUSINESS_CITY` (and `BUSINESS_GSTIN` if you have one) on the server.
-- [ ] Open `/privacy`, `/terms`, `/refunds` and `/contact`: nothing should say "[not set]".
-- [ ] Read the four pages. They are a sensible starting text, **not legal advice**: change anything
-      that does not match how you actually work (especially the refund rules), and have a lawyer
+- [ ] Open `/privacy`, `/terms`, `/refunds`, `/cookies` and `/contact`: nothing should say "[not set]".
+- [ ] Read the five pages. They are a sensible starting text, **not legal advice**: change anything
+      that does not match how you actually work (especially the refund rules and how long you keep invoices and backups), and have a lawyer
       check them if you can.
 
 ## Razorpay (you)
-- [ ] Complete Razorpay KYC (it reviews the live site and the four policy pages).
+- [ ] Complete Razorpay KYC (it reviews the live site and the policy pages).
 - [ ] Set `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`. Start with the
       **test** keys (`rzp_test_...`), pay one invoice with a test card, then switch to live keys.
 - [ ] Razorpay Dashboard > Developers > Webhooks: add
@@ -44,6 +44,7 @@ or keys; nobody else can do them.
 - [ ] Add your real service centers, packages and coupons at `/django-admin/`.
 
 ## Safety
+- [ ] Go through `docs/PRE_LAUNCH_CHECKLIST.md` (5 minutes) before every deploy.
 - [ ] Database backups switched on at your host, and one test restore done (`docs/BACKUP.md`).
 - [ ] Uptime monitor on `/health`, and the daily job running (`docs/DEPLOY.md`, section 7).
 - [ ] Uploaded photos on a persistent disk (`MEDIA_ROOT`), see `docs/DEPLOY.md`.

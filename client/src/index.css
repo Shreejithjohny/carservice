@@ -4,20 +4,35 @@
 
 @theme {
   /* Outfit has no Indian scripts; Hindi and Kannada text falls through to the Noto fonts */
-  --font-sans: "Outfit", "Noto Sans Devanagari", "Noto Sans Kannada", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Outfit Variable", "Noto Sans Devanagari Variable", "Noto Sans Kannada Variable", ui-sans-serif, system-ui, sans-serif;
   /* Colour scheme: Tailwind blue-600 on white/slate. Change these to re-theme the whole app.
      brand    = filled things (buttons, badges); white text on it is 5.2:1
-     brand-fg = blue text and icons; lighter in dark mode so it stays readable (see .dark below) */
+     brand-fg = blue text and icons, readable on a tinted badge too; lighter in dark mode so it stays readable (see .dark below) */
   --color-brand: #2563eb;
   --color-brand-hover: #1d4ed8;
-  --color-brand-fg: #2563eb;
+  --color-brand-fg: #1d4ed8;
   --color-canvas: #f8fafc;
   --color-canvas-dark: #0f172a;
   --color-ink: #0f172a;
+  /* Text colours one step darker than Tailwind's, so small text reaches a contrast of 4.5:1 (WCAG AA).
+     In dark mode, coloured text uses the 400 shades. */
+  --color-zinc-400: #6b6b75;
+  --color-zinc-500: #62626c;
+  --color-emerald-600: #007a55;
+  --color-emerald-700: #006045;
+  --color-amber-600: #b14a00;
+  --color-amber-700: #973c00;
+  --color-orange-600: #ca3500;
+  --color-red-600: #c10007;
+  --color-red-700: #9f0712;
+  --color-rose-600: #c70036;
+  --color-blue-600: #1447e6;
 }
 
 .dark {
   --color-brand-fg: #60a5fa;
+  --color-zinc-400: #a6a6b0;
+  --color-zinc-500: #a6a6b0;
 }
 
 html, body, #root { min-height: 100%; }
@@ -68,3 +83,21 @@ html:lang(kn) * {
 /* "Your car will be picked up here" bubble above the centre pin */
 .map-pin-bubble { transition: opacity .15s ease, transform .15s ease; }
 .map-pin-bubble.hidden-while-moving { opacity: 0; transform: translateY(6px); }
+
+/* Hold-to-confirm: fills from the left for as long as the button is held */
+.hold-fill { transform: scaleX(0); transform-origin: left; transition: transform .2s ease-out; }
+.hold-fill[data-holding="true"] { transform: scaleX(1); transition: transform var(--hold) linear; }
+/* The bar in a button while its request runs */
+@keyframes progress-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.progress-slide { animation: progress-slide 1.1s ease-in-out infinite; }
+
+/* Keyboard users always see where they are */
+:focus-visible { outline: 3px solid var(--color-brand-fg); outline-offset: 2px; }
+.bg-ink :focus-visible { outline-color: #7dd3fc; }
+
+/* Asked for less motion: nothing slides, grows or loops; plain fades stay */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-property: opacity !important; }
+  .hold-fill { transform: none; opacity: 0; }
+  .hold-fill[data-holding="true"] { transform: none; opacity: 1; transition: opacity var(--hold) linear; }
+}

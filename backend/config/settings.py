@@ -223,8 +223,8 @@ SECURE_CSP = {
         "https://accounts.google.com/gsi/client", "https://*.razorpay.com", "https://maps.googleapis.com",
     ],
     "worker-src": [CSP.SELF, "blob:"],
-    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://fonts.googleapis.com", "https://accounts.google.com/gsi/style"],
-    "font-src": [CSP.SELF, "data:", "https://fonts.gstatic.com"],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://accounts.google.com/gsi/style"],
+    "font-src": [CSP.SELF, "data:"],
     "img-src": [CSP.SELF, "data:", "blob:", "https:"],
     "media-src": [CSP.SELF, "blob:", "https:"],
     "connect-src": [
@@ -355,7 +355,7 @@ BUSINESS = {
     "phone": os.getenv("BUSINESS_PHONE", "").strip(),
     "gstin": os.getenv("BUSINESS_GSTIN", "").strip(),  # optional
     "city": os.getenv("BUSINESS_CITY", "").strip(),  # whose courts handle disputes, e.g. Bengaluru
-    "policies_updated": os.getenv("POLICIES_UPDATED", "").strip() or "11 November 2026",
+    "policies_updated": os.getenv("POLICIES_UPDATED", "").strip() or "31 December 2026",
 }
 
 

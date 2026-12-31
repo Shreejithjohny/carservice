@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   Car,
@@ -19,6 +19,8 @@ import {
   Languages,
   KeyRound,
   Users,
+  UserRound,
+  Menu,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
@@ -30,6 +32,9 @@ import { ProfilePhotoDialog } from "../components/ProfilePhotoDialog";
 import { Avatar } from "../components/Avatar";
 import { LANGUAGES, type Language, type StringKey } from "../i18n/strings";
 import { Logo, LogoMark } from "../components/Logo";
+import { SiteFooter } from "../components/SiteFooter";
+import { PopPanel } from "../components/ui/PopPanel";
+import { TapPill } from "../components/ui/TapPill";
 
 interface NavItem {
   to: string;
@@ -50,6 +55,7 @@ const customer: NavItem[] = [
   { to: "/app/approvals", label: "Approvals", labelKey: "nav.approvals", icon: Video },
   { to: "/app/invoices", label: "Invoices", labelKey: "nav.invoices", icon: Receipt },
   { to: "/app/notifications", label: "Alerts", labelKey: "nav.alerts", icon: Bell },
+  { to: "/app/account", label: "Account", labelKey: "nav.account", icon: UserRound },
 ];
 
 const admin = [
@@ -85,6 +91,11 @@ export function AppShell() {
 
   const themeKey = dark ? "shell.light" : "shell.dark";
   const themeEnglish = dark ? "Light mode" : "Dark mode";
+  const signOutLabel = isCustomer ? t("shell.signOut") : "Sign out";
+  function signOut() {
+    logout();
+    void navigate("/");
+  }
   const themeLabel = isCustomer ? t(themeKey) : themeEnglish;
 
   return (
@@ -94,44 +105,48 @@ export function AppShell() {
           <div className="mb-4 px-2 text-xl">
             <Logo size={34} />
           </div>
+          <nav aria-label="Main" className="flex flex-col gap-1">
           {links.map((l) => (
             <NavLink
               key={l.to}
               to={l.to}
               end={l.end}
               className={({ isActive }) =>
-                `flex items-center gap-2 rounded-2xl px-3 py-2 text-sm font-medium ${
-                  isActive ? "bg-brand text-white" : "hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                `relative isolate flex items-center gap-2 rounded-2xl px-3 py-2 text-sm font-medium ${
+                  isActive ? "text-white" : "hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
                 }`
               }
             >
-              <l.icon size={16} /> {label(l)}
+              {({ isActive }) => (
+                <>
+                  {isActive && <TapPill group="sidebar" />}
+                  <l.icon size={16} /> {label(l)}
+                </>
+              )}
             </NavLink>
           ))}
+          </nav>
           <div className="mt-auto space-y-2">
             <button type="button" className="flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-sm hover:bg-zinc-200/60 dark:hover:bg-zinc-800" onClick={toggle}>
               {dark ? <Sun size={16} /> : <Moon size={16} />} {themeLabel}
             </button>
             <button
               type="button"
-              className="flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-sm text-red-600"
-              onClick={() => {
-                logout();
-                void navigate("/");
-              }}
+              className="flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-sm text-red-600 dark:text-red-400"
+              onClick={signOut}
             >
-              <LogOut size={16} /> {isCustomer ? t("shell.signOut") : "Sign out"}
+              <LogOut size={16} /> {signOutLabel}
             </button>
           </div>
         </aside>
-        <main className="min-w-0 flex-1 p-4 pb-24 md:p-8">
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-4 pb-24 outline-none md:p-8">
           <div className="mb-6 flex items-center justify-between">
             <div className="flex items-center gap-3">
               {/* The sidebar with the full logo is hidden on phones */}
               <LogoMark size={36} className="shrink-0 md:hidden" />
               <div>
                 <p className="text-xs uppercase tracking-[0.2em] text-zinc-500">{user?.role.replace(/_/g, " ")}</p>
-                <h1 className="text-2xl font-bold">{user?.name}</h1>
+                <p className="text-2xl font-bold">{user?.name}</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -174,18 +189,97 @@ export function AppShell() {
             </div>
           </div>
           <Outlet />
+          <SiteFooter className="mt-10 text-zinc-500" />
         </main>
       </div>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
       {editingPhoto && <ProfilePhotoDialog onClose={() => setEditingPhoto(false)} />}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 flex justify-around border-t border-zinc-200 bg-white/90 py-2 dark:border-zinc-800 dark:bg-zinc-950/90 md:hidden">
-        {links.slice(0, 5).map((l) => (
-          <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => `flex flex-col items-center text-[10px] ${isActive ? "text-brand-fg" : "text-zinc-500"}`}>
-            <l.icon size={18} />
-            {label(l)}
+      <MobileNav
+        links={links.map((l) => ({ ...l, label: label(l) }))}
+        moreLabel={isCustomer ? t("nav.more") : "More"}
+        actions={[
+          { label: themeLabel, icon: dark ? Sun : Moon, run: toggle },
+          { label: signOutLabel, icon: LogOut, run: signOut },
+        ]}
+      />
+    </div>
+  );
+}
+
+type MobileNavProps = Readonly<{
+  links: NavItem[];
+  moreLabel: string;
+  actions: { label: string; icon: typeof Car; run: () => void }[];
+}>;
+
+/** The bar at the bottom on phones: four links, and a menu with everything else the sidebar has. */
+function MobileNav({ links, moreLabel, actions }: MobileNavProps) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const rest = links.slice(4);
+  const inRest = rest.some((l) => pathname === l.to);
+
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => !bar.current?.contains(e.target as Node) && setOpen(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const item = "flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800";
+  const tab = (active: boolean) => `flex min-w-14 flex-col items-center gap-0.5 px-1 text-[11px] ${active ? "font-bold text-brand-fg" : "text-zinc-500"}`;
+  return (
+    <nav
+      ref={bar}
+      aria-label="Main"
+      className="fixed bottom-0 left-0 right-0 z-30 flex justify-around border-t border-zinc-200 bg-white/95 py-2 dark:border-zinc-800 dark:bg-zinc-950/95 md:hidden"
+    >
+      {links.slice(0, 4).map((l) => (
+        <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => tab(isActive)}>
+          <l.icon size={18} />
+          {l.label}
+        </NavLink>
+      ))}
+      <button ref={trigger} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={tab(inRest || open)}>
+        <Menu size={18} />
+        {moreLabel}
+      </button>
+      <PopPanel
+        open={open}
+        trigger={trigger}
+        className="absolute bottom-full right-3 mb-2 w-60 rounded-3xl border border-zinc-200 bg-white p-2 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        {rest.map((l) => (
+          <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => `${item} ${isActive ? "text-brand-fg" : ""}`}>
+            <l.icon size={18} /> {l.label}
           </NavLink>
         ))}
-      </nav>
-    </div>
+        {actions.map((a) => (
+          <button
+            key={a.label}
+            type="button"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              a.run();
+            }}
+          >
+            <a.icon size={18} /> {a.label}
+          </button>
+        ))}
+      </PopPanel>
+    </nav>
   );
 }

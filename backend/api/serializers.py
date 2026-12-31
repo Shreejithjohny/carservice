@@ -1,4 +1,5 @@
 from datetime import timezone as dt_timezone
+from decimal import Decimal
 import re
 import uuid
 from django.contrib.auth.password_validation import validate_password
@@ -33,7 +34,9 @@ from .models import (
     ServiceReview,
 )
 from .ml_cost_model import SYNTHETIC_MARKER
+from .invoice_service import GST_RATE, extra_repair_total
 from .otp_service import normalize_phone_number
+from .privacy_service import is_deleted_account
 
 
 class UtcDateTimeField(serializers.DateTimeField):
@@ -54,7 +57,8 @@ class UserSerializer(ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "phone", "role", "is_verified", "name", "has_password", "avatar_url"]
+        fields = ["id", "username", "email", "phone", "role", "is_verified", "name", "has_password", "avatar_url", "service_reminders"]
+        read_only_fields = [f for f in fields if f != "service_reminders"]
 
     def get_name(self, obj):
         return obj.get_full_name() or obj.username or obj.email.split("@")[0]
@@ -74,11 +78,27 @@ class StaffContactSerializer(UserSerializer):
         fields = ["id", "name", "phone", "role", "avatar_url"]
 
 
+ACCEPT_TERMS_ERROR = "Please accept the Terms of Service and Privacy Policy to create an account."
+CONFIRM_ADULT_ERROR = "Please confirm that you are 18 or older. Accounts are for adults only."
+
+
 class PasswordRegisterSerializer(serializers.Serializer):
     name = serializers.CharField(min_length=2, max_length=150)
     email = serializers.EmailField()
     phone = serializers.CharField(required=False, allow_blank=True)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    accept_terms = serializers.BooleanField(default=False, write_only=True)
+    confirm_adult = serializers.BooleanField(default=False, write_only=True)
+
+    def validate_accept_terms(self, value):
+        if not value:
+            raise serializers.ValidationError(ACCEPT_TERMS_ERROR)
+        return value
+
+    def validate_confirm_adult(self, value):
+        if not value:
+            raise serializers.ValidationError(CONFIRM_ADULT_ERROR)
+        return value
 
     def to_internal_value(self, data):
         # Refuse the whole request rather than quietly ignoring e.g. "role": "ADMIN"
@@ -118,6 +138,9 @@ class PasswordRegisterSerializer(serializers.Serializer):
 
 class StaffCreateSerializer(PasswordRegisterSerializer):
     """A driver or mechanic account, created by an admin."""
+
+    accept_terms = None  # customers only: these checkboxes are on the public registration form
+    confirm_adult = None
 
     role = serializers.ChoiceField(choices=[UserRole.DRIVER, UserRole.MECHANIC])
     service_center = serializers.PrimaryKeyRelatedField(queryset=ServiceCenter.objects.all(), required=False)
@@ -334,17 +357,63 @@ def valid_contact_phone(value):
     return phone
 
 
+class OncePerResponse:
+    """For details many bookings share (workshop, package, staff): rendered once per response, then reused."""
+
+    def to_representation(self, instance):
+        done = self.__dict__.setdefault("_rendered", {})
+        if instance.pk not in done:
+            done[instance.pk] = super().to_representation(instance)
+        return done[instance.pk]
+
+
+class SharedCarBrandSerializer(OncePerResponse, CarBrandSerializer):
+    pass
+
+
+class SharedCarModelSerializer(OncePerResponse, CarModelSerializer):
+    pass
+
+
+class SharedCarVariantSerializer(OncePerResponse, CarVariantSerializer):
+    pass
+
+
+class BookedVehicleSerializer(VehicleSerializer):
+    car_brand_details = SharedCarBrandSerializer(source="car_brand", read_only=True)
+    car_model_details = SharedCarModelSerializer(source="car_model", read_only=True)
+    car_variant_details = SharedCarVariantSerializer(source="car_variant", read_only=True)
+
+
+class SharedServiceTypeSerializer(OncePerResponse, ServiceTypeSerializer):
+    pass
+
+
+class SharedServiceCenterSerializer(OncePerResponse, ServiceCenterSerializer):
+    pass
+
+
+class SharedStaffContactSerializer(OncePerResponse, StaffContactSerializer):
+    pass
+
+
 class ServiceBookingSerializer(ModelSerializer):
     customer_email = serializers.CharField(source="customer.email", read_only=True)
     customer_phone = serializers.SerializerMethodField()
     coupon_code = serializers.CharField(source="coupon.code", read_only=True, default="")
     customer_name = serializers.CharField(source="customer.get_full_name", read_only=True)
-    vehicle_details = VehicleSerializer(source="vehicle", read_only=True)
-    service_type_details = ServiceTypeSerializer(source="service_type", read_only=True)
-    service_center_details = ServiceCenterSerializer(source="service_center", read_only=True)
-    assigned_driver_details = StaffContactSerializer(source="assigned_driver", read_only=True)
-    assigned_mechanic_details = StaffContactSerializer(source="assigned_mechanic", read_only=True)
+    vehicle_details = BookedVehicleSerializer(source="vehicle", read_only=True)
+    service_type_details = SharedServiceTypeSerializer(source="service_type", read_only=True)
+    service_center_details = SharedServiceCenterSerializer(source="service_center", read_only=True)
+    assigned_driver_details = SharedStaffContactSerializer(source="assigned_driver", read_only=True)
+    assigned_mechanic_details = SharedStaffContactSerializer(source="assigned_mechanic", read_only=True)
     has_review = serializers.SerializerMethodField()
+    estimated_total = serializers.SerializerMethodField()
+
+    def get_estimated_total(self, obj):
+        """What the customer will pay as things stand: after the coupon and with GST, like the invoice."""
+        net = max(Decimal("0"), Decimal(str(obj.estimated_cost or 0)) - Decimal(str(obj.coupon_discount or 0)))
+        return str((net * (1 + GST_RATE)).quantize(Decimal("0.01")))
 
     def get_has_review(self, obj):
         known = getattr(obj, "review_exists", None)  # loaded with the list (api/querysets.py)
@@ -389,6 +458,7 @@ class ServiceBookingSerializer(ModelSerializer):
             "coupon_code",
             "coupon_discount",
             "estimated_cost",
+            "estimated_total",
             "status",
             "handover_otp_verified",
             "delivery_otp_verified",
@@ -608,6 +678,11 @@ class VehicleConditionPhotoSerializer(ModelSerializer):
 
 class RepairRequestSerializer(ModelSerializer):
     mechanic_name = serializers.CharField(source="mechanic.get_full_name", read_only=True)
+    bill = serializers.SerializerMethodField()
+
+    def get_bill(self, obj):
+        """The full amount approving this adds to the invoice: the repair, its labour and GST."""
+        return {k: str(v) for k, v in extra_repair_total(obj.additional_cost or obj.estimated_cost, obj.estimated_extra_hours).items()}
 
     class Meta:
         model = RepairRequest
@@ -621,6 +696,7 @@ class RepairRequestSerializer(ModelSerializer):
             "additional_cost",
             "estimated_cost",
             "estimated_extra_hours",
+            "bill",
             "status",
             "customer_response",
             "responded_at",
@@ -792,6 +868,8 @@ class ServiceReviewSerializer(ModelSerializer):
     def get_reviewer(self, obj):
         # Public reviews show only a first name and last initial
         user = obj.customer
+        if is_deleted_account(user):
+            return "Former customer"
         first = (user.first_name or user.username or "Customer").split()[0]
         return f"{first} {user.last_name[:1]}.".strip() if user.last_name else first
 

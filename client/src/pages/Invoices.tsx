@@ -1,5 +1,9 @@
 import { useState } from "react";
 import { useApi } from "../hooks/useApi";
+import { HoldButton } from "../components/ui/HoldButton";
+import { Modal } from "../components/ui/Modal";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { TapPill } from "../components/ui/TapPill";
 import { LoadMore } from "../components/LoadMore";
 import { Skeleton, Empty } from "../components/States";
 import { Receipt, Printer, X, Wallet, FileDown } from "lucide-react";
@@ -33,17 +37,16 @@ export function Invoices() {
 
   const isAdmin = user?.role.toLowerCase() === "admin";
   const [refunding, setRefunding] = useState(false);
+  const [refundOf, setRefundOf] = useState<Payment | null>(null);
+  const [refundReason, setRefundReason] = useState("");
 
   // Admin: send the whole payment back to the customer (through Razorpay for a real payment)
-  async function refundPayment(payment: Payment) {
-    const reason = window.prompt(
-      `Refund ₹${Number(payment.amount).toLocaleString("en-IN")} to the customer? This cannot be undone.\n\nReason for the refund:`,
-    );
-    if (reason === null) return;
+  async function refundPayment(payment: Payment, reason: string) {
     setRefunding(true);
     try {
       const res = await api<{ invoice: Invoice }>(`/api/payments/${payment.id}/refund/`, { method: "POST", body: JSON.stringify({ reason }) });
       push({ title: "Refund issued. The customer has been notified." });
+      setRefundOf(null);
       setSelectedInvoice(res.invoice);
       reload();
     } catch (err) {
@@ -91,17 +94,18 @@ export function Invoices() {
           <p className="text-sm text-zinc-500">View and download your official itemized service bills.</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div role="group" aria-label="Show invoices" className="flex items-center gap-2">
           {["ALL", "PENDING", "PAID"].map((st) => (
             <button
               key={st}
+              type="button"
+              aria-pressed={filterStatus === st}
               onClick={() => setFilterStatus(st)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                filterStatus === st
-                  ? "bg-brand text-white"
-                  : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+              className={`relative isolate rounded-xl px-3 py-1.5 text-xs font-bold ${
+                filterStatus === st ? "text-white" : "bg-white text-zinc-600 hover:bg-zinc-50 dark:bg-zinc-900 dark:text-zinc-400"
               }`}
             >
+              {filterStatus === st && <TapPill group="invoice-filter" className="rounded-xl bg-brand" />}
               {st}
             </button>
           ))}
@@ -115,12 +119,19 @@ export function Invoices() {
           {filtered.map((inv) => (
             <div
               key={inv.id}
-              onClick={() => setSelectedInvoice(inv)}
-              className="glass cursor-pointer rounded-3xl p-5 transition hover:scale-[1.01] hover:shadow-lg"
+              className="glass relative rounded-3xl p-5 transition-transform hover:scale-[1.01]"
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <span className="text-xs font-mono font-bold text-brand-fg">{inv.invoice_number}</span>
+                  {/* The button covers the whole card, so a click anywhere on it opens the invoice */}
+                  <button
+                    type="button"
+                    aria-label={`Open invoice ${inv.invoice_number}`}
+                    onClick={() => setSelectedInvoice(inv)}
+                    className="font-mono text-xs font-bold text-brand-fg after:absolute after:inset-0 after:rounded-3xl"
+                  >
+                    {inv.invoice_number}
+                  </button>
                   <h3 className="text-base font-bold mt-1">
                     {inv.vehicle_details ? `${inv.vehicle_details.brand} ${inv.vehicle_details.model}` : "Vehicle Service"}
                   </h3>
@@ -143,11 +154,8 @@ export function Invoices() {
               {canPay(inv) && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPayingInvoice(inv);
-                  }}
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-2.5 text-sm font-bold text-white hover:bg-brand-hover"
+                  onClick={() => setPayingInvoice(inv)}
+                  className="relative mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-2.5 text-sm font-bold text-white hover:bg-brand-hover"
                 >
                   <Wallet size={16} /> {inv.payment_status === "FAILED" ? "Retry payment" : "Pay now"}
                 </button>
@@ -160,9 +168,13 @@ export function Invoices() {
 
       {/* Printable Invoice Modal */}
       {selectedInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="relative max-h-[95vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-8 text-zinc-900 shadow-2xl dark:bg-zinc-900 dark:text-white print:m-0 print:p-0">
-            <div className="flex items-center justify-between border-b border-zinc-200 pb-4 dark:border-zinc-800 print:hidden">
+        <Modal
+          label={`Invoice ${selectedInvoice.invoice_number}`}
+          onClose={() => setSelectedInvoice(null)}
+          className="max-h-[95vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 dark:bg-zinc-900 sm:p-8 print:m-0 print:max-h-none print:p-0"
+        >
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-4 dark:border-zinc-800 print:hidden">
               <span className="text-xs font-bold uppercase tracking-widest text-brand-fg">Service Invoice</span>
               <div className="flex items-center gap-2">
                 {canPay(selectedInvoice) && (
@@ -173,13 +185,9 @@ export function Invoices() {
                     <Wallet className="h-3.5 w-3.5" /> Pay now
                   </button>
                 )}
-                <button
-                  onClick={() => downloadPdf(selectedInvoice)}
-                  disabled={downloading}
-                  className="flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-                >
-                  <FileDown className="h-3.5 w-3.5" /> {downloading ? "Preparing..." : "Download PDF"}
-                </button>
+                <SubmitButton type="button" busy={downloading} busyLabel="Preparing..." onClick={() => void downloadPdf(selectedInvoice)} className="rounded-xl px-3 py-1.5 text-xs">
+                  <FileDown className="h-3.5 w-3.5" /> Download PDF
+                </SubmitButton>
                 <button
                   onClick={() => window.print()}
                   className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
@@ -187,6 +195,8 @@ export function Invoices() {
                   <Printer className="h-3.5 w-3.5" /> Print
                 </button>
                 <button
+                  type="button"
+                  aria-label="Close"
                   onClick={() => setSelectedInvoice(null)}
                   className="rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 >
@@ -262,7 +272,7 @@ export function Invoices() {
                   <span className="font-mono">₹{Number(selectedInvoice.subtotal).toFixed(2)}</span>
                 </div>
                 {Number(selectedInvoice.discount) > 0 && (
-                  <div className="flex justify-between text-emerald-600">
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
                     <span>Coupon discount:</span>
                     <span className="font-mono">−₹{Number(selectedInvoice.discount).toFixed(2)}</span>
                   </div>
@@ -315,11 +325,13 @@ export function Invoices() {
                     {isAdmin && p.status === "SUCCESS" && (
                       <button
                         type="button"
-                        disabled={refunding}
-                        onClick={() => void refundPayment(p)}
+                        onClick={() => {
+                          setRefundReason("");
+                          setRefundOf(p);
+                        }}
                         className="mt-2 rounded-xl border border-rose-300 px-3 py-1.5 font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/30"
                       >
-                        {refunding ? "Refunding..." : `Refund ₹${Number(p.amount).toLocaleString("en-IN")}`}
+                        {`Refund ₹${Number(p.amount).toLocaleString("en-IN")}`}
                       </button>
                     )}
                   </div>
@@ -330,7 +342,38 @@ export function Invoices() {
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
+      )}
+
+      {refundOf && (
+        <Modal labelledBy="refund-title" onClose={() => setRefundOf(null)} className="w-full max-w-md rounded-3xl bg-white p-6 dark:bg-zinc-900">
+          <div className="space-y-4">
+            <h2 id="refund-title" className="text-lg font-extrabold">Refund {rupees(refundOf.amount)} to the customer?</h2>
+            <p className="text-sm text-zinc-500">The money goes back to the customer's payment method and the invoice is cancelled. This cannot be undone.</p>
+            <label className="block text-xs font-semibold text-zinc-500">
+              Reason for the refund
+              <textarea
+                rows={2}
+                className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+              />
+            </label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button type="button" onClick={() => setRefundOf(null)} className="rounded-2xl border border-zinc-300 py-3 text-sm font-bold dark:border-zinc-700">
+                Cancel
+              </button>
+              <HoldButton
+                disabled={refunding}
+                onConfirm={() => void refundPayment(refundOf, refundReason)}
+                fillClassName="bg-red-900/60"
+                className="rounded-2xl bg-red-600 px-3 py-3 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {refunding ? "Refunding..." : "Hold to refund"}
+              </HoldButton>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {payingInvoice && (

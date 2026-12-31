@@ -9,6 +9,8 @@ import { homePathForRole } from "../utils/roles";
 import type { Role } from "../types";
 import { Logo } from "../components/Logo";
 import { SiteFooter } from "../components/SiteFooter";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { TapPill } from "../components/ui/TapPill";
 import { GoogleSignInButton, OrDivider } from "../components/GoogleSignInButton";
 
 // One sign-in page, one tab per role; each tab has its own URL (/login/driver ...) staff can bookmark.
@@ -38,6 +40,7 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   // Set when the account belongs to another tab, e.g. a driver signing in on the Customer tab
+  const [noAccount, setNoAccount] = useState(false); // a Google account that has never signed up
   const [otherRole, setOtherRole] = useState<string | null>(null);
   const isCustomer = tab.role === "customer";
 
@@ -48,6 +51,7 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
     } catch (err) {
       const accountRole = err instanceof ApiError ? (err.data?.account_role as string | undefined) : undefined;
       setOtherRole(accountRole ?? null);
+      setNoAccount(err instanceof ApiError && err.data?.needs_registration === true);
       push({ title: err instanceof ApiError ? err.message : "Sign in failed", tone: "err" });
     } finally {
       setBusy(false);
@@ -93,8 +97,9 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
           </Link>
         </div>
 
+        <main id="main">
         {/* Role tabs */}
-        <nav aria-label="Sign in as" className="mt-8 grid grid-cols-5 gap-1 rounded-2xl bg-zinc-200/70 p-1 dark:bg-zinc-800/70">
+        <nav aria-label="Sign in as" className="mt-8 grid grid-cols-4 gap-1 rounded-2xl bg-zinc-200/70 p-1 dark:bg-zinc-800/70">
           {SIGN_IN_TABS.map((t) => {
             const active = t.slug === tab.slug;
             return (
@@ -102,10 +107,11 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
                 key={t.slug}
                 to={`/login/${t.slug}`}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[11px] font-bold transition ${
-                  active ? "bg-white text-brand-fg shadow-sm dark:bg-zinc-900" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                className={`relative isolate flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[11px] font-bold ${
+                  active ? "text-brand-fg" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
                 }`}
               >
+                {active && <TapPill group="sign-in" className="rounded-xl bg-white shadow-sm dark:bg-zinc-900" />}
                 <t.icon size={18} />
                 {t.label}
               </Link>
@@ -131,6 +137,15 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
             </label>
             <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
 
+            {noAccount && (
+              <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                There is no DoorStep account for this Google account yet.{" "}
+                <Link to="/register" className="font-bold underline">
+                  Create one
+                </Link>
+              </p>
+            )}
+
             {other && (
               <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
                 This is a {other.label} account.{" "}
@@ -140,13 +155,7 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
               </p>
             )}
 
-            <button
-              disabled={busy}
-              type="submit"
-              className="w-full rounded-2xl bg-brand py-3 text-sm font-semibold text-white shadow-md shadow-brand/20 transition hover:bg-brand-hover disabled:opacity-50"
-            >
-              {busy ? "Please wait..." : "Sign in"}
-            </button>
+            <SubmitButton busy={busy}>Sign in</SubmitButton>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
               <Link to="/forgot-password" state={{ identifier }} className="text-brand-fg hover:underline">
@@ -182,6 +191,7 @@ function SignInForm({ tab }: Readonly<{ tab: (typeof SIGN_IN_TABS)[number] }>) {
             "Staff accounts are created by your administrator."
           )}
         </p>
+        </main>
         <SiteFooter className="mt-6 text-zinc-500" />
       </div>
     </div>

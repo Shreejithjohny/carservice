@@ -5,6 +5,8 @@ import { Landing } from "./pages/Landing";
 import { Guard } from "./layouts/Guard";
 import { AppShell } from "./layouts/AppShell";
 import { Skeleton } from "./components/States";
+import { CookieBanner } from "./components/CookieBanner";
+import { PageTitle } from "./components/PageTitle";
 
 // Each page is downloaded when it is first opened, so the first visit stays small
 const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
@@ -28,13 +30,15 @@ const VerifyInvoice = lazy(() => import("./pages/VerifyInvoice").then((m) => ({ 
 const Analytics = lazy(() => import("./pages/Analytics").then((m) => ({ default: m.Analytics })));
 const Staff = lazy(() => import("./pages/Staff").then((m) => ({ default: m.Staff })));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword").then((m) => ({ default: m.ForgotPassword })));
+const Account = lazy(() => import("./pages/Account").then((m) => ({ default: m.Account })));
+const Unsubscribe = lazy(() => import("./pages/Unsubscribe").then((m) => ({ default: m.Unsubscribe })));
 const Legal = lazy(() => import("./pages/Legal").then((m) => ({ default: m.Legal })));
 
 function Fade({ children }: Readonly<{ children: ReactNode }>) {
   const loc = useLocation();
   return (
     <AnimatePresence mode="wait">
-      <motion.div key={loc.pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+      <motion.div key={loc.pathname} data-handoff className="relative" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
         <Suspense fallback={<Skeleton className="h-64" />}>{children}</Suspense>
       </motion.div>
     </AnimatePresence>
@@ -59,6 +63,10 @@ function OldManagerLink() {
 export function App() {
   return (
     <Suspense fallback={<Skeleton className="m-6 h-64" />}>
+      <a href="#main" className="sr-only z-[90] rounded-2xl bg-brand px-4 py-2 font-bold text-white focus:not-sr-only focus:fixed focus:left-3 focus:top-3">
+        Skip to content
+      </a>
+      <PageTitle />
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
@@ -70,6 +78,8 @@ export function App() {
         <Route path="/terms" element={<Legal page="terms" />} />
         <Route path="/refunds" element={<Legal page="refunds" />} />
         <Route path="/contact" element={<Legal page="contact" />} />
+        <Route path="/cookies" element={<Legal page="cookies" />} />
+        <Route path="/unsubscribe/:token" element={<Unsubscribe />} />
 
         {/* Protected Customer Routes */}
         <Route element={<Guard roles={["customer"]} />}>
@@ -83,6 +93,7 @@ export function App() {
             <Route path="health" element={<Fade><Health /></Fade>} />
             <Route path="approvals" element={<Fade><RepairApproval /></Fade>} />
             <Route path="notifications" element={<Fade><Notifications /></Fade>} />
+            <Route path="account" element={<Fade><Account /></Fade>} />
             <Route path="invoices" element={<Fade><Invoices /></Fade>} />
           </Route>
         </Route>
@@ -118,6 +129,7 @@ export function App() {
         <Route path="/login/manager" element={<Navigate to="/login/admin" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <CookieBanner />
     </Suspense>
   );
 }

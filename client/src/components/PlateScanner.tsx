@@ -93,7 +93,7 @@ export function PlateScanner({ bookingId, verified, onVerified }: { bookingId: s
           <span className="text-[11px] text-zinc-500">Photograph the plate to confirm this is the booked car.</span>
         </div>
         {verified ? (
-          <span className="flex items-center gap-1 font-bold text-emerald-600">
+          <span className="flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 size={14} /> Plate verified
           </span>
         ) : (
@@ -115,7 +115,7 @@ export function PlateScanner({ bookingId, verified, onVerified }: { bookingId: s
         )}
       </div>
       {check && !verified && (
-        <p className={`flex items-start gap-1 rounded-xl p-2 ${ok ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30" : "bg-amber-50 text-amber-700 dark:bg-amber-950/30"}`}>
+        <p className={`flex items-start gap-1 rounded-xl p-2 ${ok ? "bg-emerald-50 text-emerald-700 dark:text-emerald-400 dark:bg-emerald-950/30" : "bg-amber-50 text-amber-700 dark:text-amber-400 dark:bg-amber-950/30"}`}>
           {ok ? <CheckCircle2 size={14} className="shrink-0" /> : <AlertTriangle size={14} className="shrink-0" />}
           {check.result === "NO_TEXT"
             ? "No text found. Move closer so the plate fills the photo, and avoid glare."

@@ -1,7 +1,9 @@
-import { useState, FormEvent } from "react";
+import { useId, useState, FormEvent } from "react";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { Sparkles, AlertCircle, X, Clock } from "lucide-react";
+import { Modal } from "./ui/Modal";
+import { SubmitButton } from "./ui/SubmitButton";
 import type { Vehicle, ServiceType, RepairCostEstimate } from "../types";
 
 interface Props {
@@ -24,6 +26,7 @@ export function AICostEstimatorModal({
   onApplyEstimate,
 }: Props) {
   const { push } = useToast();
+  const id = useId();
 
   const [selectedVehicle, setSelectedVehicle] = useState<number | string>(vehicleId || (vehicles[0]?.id ?? ""));
   const [selectedServiceType, setSelectedServiceType] = useState<string>("");
@@ -67,12 +70,18 @@ export function AICostEstimatorModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
+    <Modal
+      labelledBy={`${id}-title`}
+      onClose={() => onClose?.()}
+      className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900"
+    >
+      <div className="relative">
         {onClose && (
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
-            className="absolute right-4 top-4 rounded-full p-2 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="absolute -right-2 -top-2 rounded-full p-2 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             <X className="h-5 w-5" />
           </button>
@@ -83,7 +92,7 @@ export function AICostEstimatorModal({
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold">Repair Cost Estimator</h2>
+            <h2 id={`${id}-title`} className="text-xl font-bold">Repair Cost Estimator</h2>
             <p className="text-xs text-zinc-500">Instant estimate from service price, severity, labour and fuel type</p>
           </div>
         </div>
@@ -91,10 +100,11 @@ export function AICostEstimatorModal({
         <form onSubmit={handleEstimate} className="space-y-4">
           {!vehicleId && vehicles.length > 0 && (
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              <label htmlFor={`${id}-vehicle`} className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 Select Vehicle
               </label>
               <select
+                id={`${id}-vehicle`}
                 value={selectedVehicle}
                 onChange={(e) => setSelectedVehicle(e.target.value)}
                 className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
@@ -110,10 +120,11 @@ export function AICostEstimatorModal({
 
           {serviceTypes.length > 0 && (
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              <label htmlFor={`${id}-package`} className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 Related Service Package (Optional)
               </label>
               <select
+                id={`${id}-package`}
                 value={selectedServiceType}
                 onChange={(e) => setSelectedServiceType(e.target.value)}
                 className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
@@ -129,10 +140,11 @@ export function AICostEstimatorModal({
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+            <label htmlFor={`${id}-issue`} className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
               Issue or Symptom Description
             </label>
             <textarea
+                id={`${id}-issue`}
               rows={3}
               value={issueDescription}
               onChange={(e) => setIssueDescription(e.target.value)}
@@ -143,10 +155,11 @@ export function AICostEstimatorModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              <label htmlFor={`${id}-severity`} className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 Issue Severity
               </label>
               <select
+                id={`${id}-severity`}
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value)}
                 className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
@@ -159,10 +172,11 @@ export function AICostEstimatorModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              <label htmlFor={`${id}-hours`} className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                 Est. Labor Hours
               </label>
               <input
+                id={`${id}-hours`}
                 type="number"
                 step="0.5"
                 min="0.5"
@@ -174,14 +188,9 @@ export function AICostEstimatorModal({
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand-hover disabled:opacity-50"
-          >
-            <Sparkles className="h-4 w-4" />
-            {loading ? "Calculating..." : "Calculate Cost Estimate"}
-          </button>
+          <SubmitButton busy={loading} busyLabel="Calculating...">
+            <Sparkles className="h-4 w-4" /> Calculate Cost Estimate
+          </SubmitButton>
         </form>
 
         {estimate && (
@@ -210,8 +219,8 @@ export function AICostEstimatorModal({
             <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                <strong>Estimate — Not Final Price.</strong> Final price may vary based on actual physical
-                inspection and service-center pricing.
+                <strong>Estimate, not the final price.</strong> Final price may vary based on actual physical
+                inspection and service-center pricing. GST is added on the invoice.
               </span>
             </div>
 
@@ -230,6 +239,6 @@ export function AICostEstimatorModal({
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -23,6 +23,16 @@ export default defineConfig({
     screenshot: "only-on-failure",
     geolocation: { latitude: 12.9698, longitude: 77.7499 },
     permissions: ["geolocation"],
+    // Most tests start as a visitor who has answered the cookie banner; consent-and-privacy.spec.ts starts without
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://127.0.0.1:${WEB_PORT}`,
+          localStorage: [{ name: "doorstep_consent", value: JSON.stringify({ maps: true, google: true, decided: true, at: Date.now() }) }],
+        },
+      ],
+    },
   },
   projects: [
     {

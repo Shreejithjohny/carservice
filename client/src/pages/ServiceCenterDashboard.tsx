@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useApi } from "../hooks/useApi";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
+import { HoldButton } from "../components/ui/HoldButton";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { TapPill } from "../components/ui/TapPill";
 import { Skeleton, Empty } from "../components/States";
 import { Building2 } from "lucide-react";
 import { LoadMore } from "../components/LoadMore";
@@ -96,7 +99,7 @@ export function ServiceCenterDashboard() {
           <p className="text-2xl font-black mt-1">{(counts["Confirmed"] || 0) + (counts["Pickup Scheduled"] || 0)}</p>
         </div>
         <div className="glass rounded-2xl p-4 border border-purple-200 dark:border-purple-900/30">
-          <p className="text-xs font-bold text-purple-600 dark:text-purple-400 uppercase">In Service</p>
+          <p className="text-xs font-bold text-purple-600 dark:text-purple-400 dark:text-purple-400 uppercase">In Service</p>
           <p className="text-2xl font-black mt-1">{counts["In Service"] || 0}</p>
         </div>
         <div className="glass rounded-2xl p-4 border border-emerald-200 dark:border-emerald-900/30">
@@ -106,17 +109,20 @@ export function ServiceCenterDashboard() {
       </div>
 
       {/* Status Filter Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-zinc-200/80 pb-3 dark:border-zinc-800">
+      <div role="group" aria-label="Show bookings with status" className="flex flex-wrap gap-2 border-b border-zinc-200/80 pb-3 dark:border-zinc-800">
         {STATUS_TABS.map((tab) => (
           <button
             key={tab}
+            type="button"
+            aria-pressed={activeTab === tab}
             onClick={() => setActiveTab(tab)}
-            className={`rounded-2xl px-3.5 py-1.5 text-xs font-bold transition ${
+            className={`relative isolate rounded-2xl px-3.5 py-1.5 text-xs font-bold ${
               activeTab === tab
-                ? "bg-brand text-white"
+                ? "text-white"
                 : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300"
             }`}
           >
+            {activeTab === tab && <TapPill group="booking-status" />}
             {tab}
           </button>
         ))}
@@ -149,7 +155,7 @@ export function ServiceCenterDashboard() {
                     <span className="rounded-full bg-brand/15 px-3 py-1 text-xs font-bold text-brand-fg">
                       {b.status}
                     </span>
-                    <p className="text-sm font-extrabold text-emerald-600 mt-1">
+                    <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
                       ₹{Number(b.estimated_cost || b.estimatedCost || 0).toLocaleString("en-IN")}
                     </p>
                   </div>
@@ -186,12 +192,14 @@ export function ServiceCenterDashboard() {
                         >
                           Confirm
                         </button>
-                        <button
-                          onClick={() => handleAssignAndStatus(b, "Cancelled")}
-                          className="rounded-xl bg-red-500 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-600"
+                        <HoldButton
+                          disabled={updating}
+                          onConfirm={() => void handleAssignAndStatus(b, "Cancelled")}
+                          fillClassName="bg-red-900/60"
+                          className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                         >
-                          Reject
-                        </button>
+                          Hold to reject
+                        </HoldButton>
                       </>
                     )}
 
@@ -227,15 +235,14 @@ export function ServiceCenterDashboard() {
                         <span className="self-center text-[11px] text-zinc-500">
                           {b.assigned_driver ? "Driver notified for return delivery." : "Assign a driver for the return delivery."}
                         </span>
-                        <button
-                          onClick={() => {
-                            if (window.confirm("Mark as collected at the center? Use this only if the customer picked up the car themselves."))
-                              void handleAssignAndStatus(b, "Completed");
-                          }}
-                          className="rounded-xl border border-emerald-700 px-3.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                        <HoldButton
+                          disabled={updating}
+                          onConfirm={() => void handleAssignAndStatus(b, "Completed")}
+                          fillClassName="bg-emerald-600/25"
+                          className="rounded-xl border border-emerald-700 px-3.5 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-50 dark:text-emerald-400"
                         >
-                          Collected at Center
-                        </button>
+                          Hold: customer collected the car here
+                        </HoldButton>
                       </>
                     )}
                   </div>
@@ -295,13 +302,9 @@ export function ServiceCenterDashboard() {
                       </label>
                     </div>
 
-                    <button
-                      disabled={updating}
-                      onClick={() => handleAssignAndStatus(b)}
-                      className="w-full rounded-xl bg-brand py-2 text-xs font-bold text-white hover:bg-brand-hover"
-                    >
-                      {updating ? "Saving Assignments..." : "Save Staff Assignments"}
-                    </button>
+                    <SubmitButton type="button" busy={updating} busyLabel="Saving..." onClick={() => void handleAssignAndStatus(b)} className="w-full rounded-xl py-2 text-xs">
+                      Save Staff Assignments
+                    </SubmitButton>
                   </div>
                 )}
               </article>

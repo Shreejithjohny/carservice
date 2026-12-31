@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Star } from "lucide-react";
 import { api, ApiError } from "../services/api";
+import { SubmitButton } from "./ui/SubmitButton";
 import { useToast } from "../hooks/useToast";
 import { useLanguage } from "../hooks/useLanguage";
 
@@ -54,18 +55,14 @@ export function ReviewForm({ bookingId, hasDriver, onDone }: { bookingId: string
         rows={2}
         maxLength={1000}
         className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        aria-label={t("review.placeholder")}
         placeholder={t("review.placeholder")}
         value={comment}
         onChange={(e) => setComment(e.target.value)}
       />
-      <button
-        type="button"
-        disabled={busy}
-        onClick={submit}
-        className="w-full rounded-xl bg-brand py-2 text-sm font-bold text-white disabled:opacity-50"
-      >
-        {busy ? t("review.saving") : t("review.submit")}
-      </button>
+      <SubmitButton type="button" busy={busy} busyLabel={t("review.saving")} onClick={() => void submit()} className="w-full rounded-xl py-2 text-sm">
+        {t("review.submit")}
+      </SubmitButton>
     </div>
   );
 }

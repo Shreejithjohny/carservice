@@ -35,7 +35,7 @@ export function ServiceReminders() {
           }`}
         >
           <div className="flex items-start gap-3">
-            <CalendarClock size={20} className={d.status === "OVERDUE" ? "text-red-600" : "text-amber-600"} />
+            <CalendarClock size={20} className={d.status === "OVERDUE" ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400"} />
             <div>
               <p className="font-bold">
                 {t(d.status === "OVERDUE" ? "rem.overdue" : "rem.dueSoon")}: {d.name} ({d.registration_number})

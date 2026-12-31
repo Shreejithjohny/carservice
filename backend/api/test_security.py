@@ -74,7 +74,7 @@ class AccessMatrixTests(SecurityTestCase):
         "avatar_image", "car_brand_list_create", "car_brand_detail", "car_brand_models", "car_model_list_create",
         "car_model_detail", "car_model_variants", "car_variant_list_create", "car_variant_detail", "service_type_list",
         "service_center_list", "service_center_reviews", "service_center_slots", "invoice_verify", "health_check",
-        "razorpay_webhook",
+        "razorpay_webhook", "reminders_unsubscribe",
     }
 
     def routes(self):
@@ -179,7 +179,7 @@ class SessionTests(SecurityTestCase):
 
     def test_google_sign_in_shuts_out_someone_who_registered_the_email_first(self):
         attacker = APIClient()
-        res = attacker.post("/api/auth/register/", {"name": "Eve", "email": "victim@gmail.com", "password": PASSWORD}, format="json")
+        res = attacker.post("/api/auth/register/", {"name": "Eve", "email": "victim@gmail.com", "password": PASSWORD, "accept_terms": True, "confirm_adult": True}, format="json")
         claims = {"email": "victim@gmail.com", "email_verified": True, "given_name": "Vic"}
         with override_settings(GOOGLE_CLIENT_ID="x"), mock.patch("api.views.verify_google_credential", return_value=claims):
             victim = APIClient().post("/api/auth/google/", {"credential": "c"}, format="json")

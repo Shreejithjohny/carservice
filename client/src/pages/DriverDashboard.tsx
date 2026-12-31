@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useApi } from "../hooks/useApi";
+import { Modal } from "../components/ui/Modal";
+import { SubmitButton } from "../components/ui/SubmitButton";
 import { LoadMore } from "../components/LoadMore";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
@@ -116,16 +118,19 @@ export function DriverDashboard() {
 
       {/* Handover OTP Modal */}
       {otpModalBooking && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass max-w-md w-full rounded-3xl p-6 space-y-4 text-center">
-            <ShieldCheck size={48} className="mx-auto text-emerald-500" />
-            <h3 className="text-xl font-extrabold">{otpKind === "handover" ? "Vehicle Handover Verification" : "Return Delivery Verification"}</h3>
+        <Modal labelledBy="otp-title" onClose={() => setOtpModalBooking(null)} className="w-full max-w-md rounded-3xl bg-white p-6 dark:bg-zinc-900">
+          <div className="space-y-4 text-center">
+            <ShieldCheck size={48} className="mx-auto text-emerald-500 dark:text-emerald-400" />
+            <h2 id="otp-title" className="text-xl font-extrabold">{otpKind === "handover" ? "Vehicle Handover Verification" : "Return Delivery Verification"}</h2>
             <p className="text-xs text-zinc-500">
               Ask customer <strong>{otpModalBooking.customer_name || "Customer"}</strong> for their 6-digit {otpKind} OTP code.
             </p>
 
             <input
               type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              aria-label="6-digit code"
               maxLength={6}
               className="w-full rounded-2xl border border-zinc-200 px-4 py-3 text-center font-mono text-3xl font-extrabold tracking-[0.4em] dark:border-zinc-700 dark:bg-zinc-900"
               placeholder="000000"
@@ -141,13 +146,9 @@ export function DriverDashboard() {
               >
                 Cancel
               </button>
-              <button
-                disabled={verifyingOtp}
-                onClick={() => handleVerifyOtp()}
-                className="w-full rounded-2xl bg-emerald-600 py-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {verifyLabel(verifyingOtp, otpKind)}
-              </button>
+              <SubmitButton type="button" busy={verifyingOtp} busyLabel={verifyLabel(true, otpKind)} onClick={() => void handleVerifyOtp()} className="w-full rounded-2xl py-3 text-xs">
+                {verifyLabel(false, otpKind)}
+              </SubmitButton>
             </div>
 
             {demoCode && (
@@ -156,11 +157,11 @@ export function DriverDashboard() {
                 onClick={() => handleVerifyOtp(demoCode)}
                 className="w-full rounded-xl bg-zinc-100 dark:bg-zinc-800 py-2 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 hover:bg-emerald-500 hover:text-white transition"
               >
-                ⚡ Demo mode: use test code {demoCode}
+                Demo mode: use test code {demoCode}
               </button>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Pickups List */}
@@ -206,7 +207,7 @@ export function DriverDashboard() {
                     {b.status}
                   </span>
                   {b.handover_otp_verified && (
-                    <span className="block mt-1 text-[11px] font-bold text-emerald-600 flex items-center justify-end gap-1">
+                    <span className="block mt-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-1">
                       <CheckCircle2 size={12} /> Handover Verified
                     </span>
                   )}
@@ -388,7 +389,7 @@ function GpsPanel({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 p-3 text-xs dark:border-zinc-700">
         <div className="flex items-center gap-2">
-          <Navigation size={16} className={sharing && status === "live" ? "text-emerald-500 animate-pulse" : "text-zinc-400"} />
+          <Navigation size={16} className={sharing && status === "live" ? "text-emerald-500 dark:text-emerald-400 animate-pulse" : "text-zinc-400"} />
           <div>
             <span className="font-bold block">Live GPS Location Sharing</span>
             <GpsStatusLine status={sharing ? status : "off"} lastSentAt={lastSentAt} screenKeptOn={screenKeptOn} />

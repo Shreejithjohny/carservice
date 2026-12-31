@@ -10,17 +10,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<Toast, "id">) => {
     const id = crypto.randomUUID();
     setItems((x) => [...x, { ...t, id }]);
-    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 3200);
+    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), t.tone === "err" ? 8000 : 4000);
   }, []);
 
   return (
     <Ctx.Provider value={{ push }}>
       {children}
-      <div className="pointer-events-none fixed top-4 right-4 z-[80] flex flex-col gap-2">
+      <div aria-live="polite" className="pointer-events-none fixed right-4 top-4 z-[80] flex max-w-[calc(100vw-2rem)] flex-col gap-2 sm:max-w-md">
         <AnimatePresence>
           {items.map((t) => (
             <motion.div
               key={t.id}
+              role={t.tone === "err" ? "alert" : undefined}
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}

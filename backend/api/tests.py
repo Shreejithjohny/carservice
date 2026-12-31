@@ -437,7 +437,7 @@ class Phase4ServiceBookingTests(TestCase):
 
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.IN_SERVICE)
-        self.assertEqual(float(booking.estimated_cost), 2499.00 + 1500.00)
+        self.assertEqual(float(booking.estimated_cost), 2499.00 + 1500.00 + 400.00)  # part and one hour of labour
 
 
 class Phase9To11CompleteOperationsTests(TestCase):
@@ -1255,7 +1255,7 @@ class SecurityAuditTests(TestCase):
         self.assertEqual(self.client.post(f"/api/repair-requests/{rr.id}/approve/").status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(self.client.post(f"/api/repair-requests/{rr.id}/reject/").status_code, status.HTTP_409_CONFLICT)
         self.booking.refresh_from_db()
-        self.assertEqual(float(self.booking.estimated_cost), 5500.0)
+        self.assertEqual(float(self.booking.estimated_cost), 5900.0)  # 4000 + the part (1500) + one hour of labour (400)
 
         self.booking.status = BookingStatus.COMPLETED
         self.booking.save()
@@ -1827,7 +1827,8 @@ class PasswordAuthTests(TestCase):
         self.client = APIClient()
 
     def register(self, **overrides):
-        body = {"name": "Meera Iyer", "email": "meera@example.com", "phone": "9845012345", "password": "Garage#Blue77"}
+        body = {"name": "Meera Iyer", "email": "meera@example.com", "phone": "9845012345", "password": "Garage#Blue77",
+                "accept_terms": True, "confirm_adult": True}
         body.update(overrides)
         return self.client.post("/api/auth/register/", body, format="json")
 
@@ -2297,7 +2298,7 @@ class GoogleSignInTests(TestCase):
         self.client = APIClient()
 
     def google(self, claims=None, role=None, error=None):
-        body = {"credential": "google-id-token"}
+        body = {"credential": "google-id-token", "accept_terms": True, "confirm_adult": True}
         if role:
             body["role"] = role
         with patch("api.views.verify_google_credential", side_effect=error, return_value=claims or google_claims()) as verify:

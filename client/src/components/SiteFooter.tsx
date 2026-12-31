@@ -5,10 +5,11 @@ export const LEGAL_LINKS = [
   { to: "/privacy", label: "Privacy" },
   { to: "/terms", label: "Terms" },
   { to: "/refunds", label: "Refunds & cancellation" },
+  { to: "/cookies", label: "Cookies" },
   { to: "/contact", label: "Contact" },
 ] as const;
 
-/** Links to the legal pages, for the public pages (landing, sign-in, register). */
+/** Links to the legal pages, at the end of every page. */
 export function SiteFooter({ className = "" }: Readonly<{ className?: string }>) {
   const SITE = useSite();
   return (

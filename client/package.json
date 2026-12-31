@@ -17,6 +17,9 @@
     "test:coverage": "vitest run --dir src --coverage.enabled --coverage.provider=v8 --coverage.include=src/** --coverage.reporter=lcov --coverage.reporter=text-summary --coverage.reportsDirectory=coverage"
   },
   "dependencies": {
+    "@fontsource-variable/noto-sans-devanagari": "^6.0.1",
+    "@fontsource-variable/noto-sans-kannada": "^6.0.1",
+    "@fontsource-variable/outfit": "^6.0.1",
     "framer-motion": "^12.23.12",
     "lucide-react": "^0.544.0",
     "maplibre-gl": "^6.13.0",
@@ -27,6 +30,7 @@
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "1.56.1",
     "@tailwindcss/vite": "^4.1.12",
     "@tesseract.js-data/eng": "^1.0.0",

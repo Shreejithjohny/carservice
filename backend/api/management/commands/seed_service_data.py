@@ -60,7 +60,6 @@ INITIAL_CENTERS = [
         "email": "central@smartdoorstep.com",
         "latitude": 12.9784,
         "longitude": 77.6408,
-        "rating": 4.9,
     },
     {
         "name": "DoorStep North Hub",
@@ -69,7 +68,6 @@ INITIAL_CENTERS = [
         "email": "north@smartdoorstep.com",
         "latitude": 13.1007,
         "longitude": 77.5963,
-        "rating": 4.8,
     },
     {
         "name": "DoorStep South Hub",
@@ -78,7 +76,6 @@ INITIAL_CENTERS = [
         "email": "south@smartdoorstep.com",
         "latitude": 12.9352,
         "longitude": 77.6245,
-        "rating": 4.85,
     },
 ]
 
@@ -113,7 +110,6 @@ class Command(BaseCommand):
                     "email": c["email"],
                     "latitude": c["latitude"],
                     "longitude": c["longitude"],
-                    "rating": c["rating"],
                     "is_active": True,
                     "active": True,
                 },
