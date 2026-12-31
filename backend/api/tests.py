@@ -2481,7 +2481,7 @@ class BookingExtrasTests(TestCase):
         return Coupon.objects.create(**{"code": "welcome10", "discount_type": "PERCENT", "value": 10, **kw})
 
     def check(self, code):
-        return self.client.post("/api/coupons/check/", {"code": code, "service_type": self.st.id}, format="json")
+        return self.client.post("/api/coupons/check/", {"code": code, "service_type": self.st.id, "vehicle": self.vehicle.id}, format="json")
 
     def test_percent_coupon_with_cap_and_flat_coupon(self):
         self.coupon(max_discount=150)

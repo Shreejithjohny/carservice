@@ -132,7 +132,7 @@ export function AICostEstimatorModal({
                 <option value="">General Repair / Standalone</option>
                 {serviceTypes.map((st) => (
                   <option key={st.id} value={st.id}>
-                    {st.name} (Base: ₹{st.base_price})
+                    {st.name}
                   </option>
                 ))}
               </select>

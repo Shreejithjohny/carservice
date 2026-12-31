@@ -10,6 +10,7 @@ from .models import (
     CarModel,
     CarVariant,
     Vehicle,
+    ServicePrice,
     ServiceType,
     ServiceCenter,
     Employee,
@@ -146,9 +147,21 @@ class VehicleAdmin(SoftDeleteAdmin):
 
 @admin.register(ServiceType)
 class ServiceTypeAdmin(admin.ModelAdmin):
-    list_display = ["name", "base_price", "estimated_duration", "active", "created_at"]
+    list_display = ["name", "base_price", "estimated_duration", "for_electric", "active", "created_at"]
     search_fields = ["name", "description"]
     list_filter = ["active"]
+
+
+@admin.register(ServicePrice)
+class ServicePriceAdmin(admin.ModelAdmin):
+    """One row per package and car model; change prices right in the list."""
+
+    list_display = ["car_model", "service_type", "fuel_type", "price"]
+    list_editable = ["price"]
+    list_filter = ["service_type", "car_model__brand"]
+    search_fields = ["car_model__name", "car_model__brand__name"]
+    list_select_related = ["car_model__brand", "service_type"]
+    autocomplete_fields = ["car_model"]
 
 
 @admin.register(ServiceCenter)

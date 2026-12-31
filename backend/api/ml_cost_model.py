@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from .ai_cost_service import DEFAULT_HOURLY_LABOR_RATE, FallbackRuleBasedEstimator
 from .models import BookingStatus, CostModel, RepairRequest, RepairRequestStatus, ServiceInspection
+from .pricing import package_price
 
 SEVERITIES = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 FUELS = ["PETROL", "DIESEL", "CNG", "ELECTRIC", "HYBRID"]
@@ -70,7 +71,7 @@ def training_rows():
         booking = r.booking
         severity = r.severity or "MEDIUM"
         age = booking.created_at.year - (booking.vehicle.year or booking.created_at.year)
-        base = float(booking.service_type.base_price) if booking.service_type else DEFAULT_BASE_PRICE
+        base = float(booking.package_price or booking.service_type.base_price) if booking.service_type else DEFAULT_BASE_PRICE
         rows.append({
             "x": feature_row(severity, booking.vehicle.fuel_type, age, base, r.estimated_extra_hours),
             "y": cost,
@@ -181,7 +182,7 @@ def active_model():
 
 def predict(stored: CostModel, vehicle, service_type, severity, labor_hours):
     age = timezone.localdate().year - (vehicle.year or timezone.localdate().year)
-    base = float(service_type.base_price) if service_type else DEFAULT_BASE_PRICE
+    base = float(package_price(vehicle, service_type) or service_type.base_price) if service_type else DEFAULT_BASE_PRICE
     x = np.array([feature_row(severity, vehicle.fuel_type, age, base, labor_hours)])
     model = RidgeModel()
     model.mean = np.array(stored.feature_mean)

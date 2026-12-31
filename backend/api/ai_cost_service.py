@@ -1,6 +1,8 @@
 from decimal import Decimal
 from typing import Dict, Any, Optional
 
+from .pricing import package_price
+
 SEVERITY_MULTIPLIERS = {
     "LOW": Decimal("1.0"),
     "MEDIUM": Decimal("1.35"),
@@ -56,7 +58,7 @@ class FallbackRuleBasedEstimator(BaseAIEstimatorProvider):
 
         # Base parts/service rate
         if service_type and hasattr(service_type, "base_price"):
-            base_service_cost = Decimal(str(service_type.base_price))
+            base_service_cost = Decimal(str(package_price(vehicle, service_type) or service_type.base_price))
         else:
             base_service_cost = Decimal("1500.00")
 

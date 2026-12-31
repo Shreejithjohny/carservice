@@ -7,7 +7,7 @@ import { useToast } from "../hooks/useToast";
 import { useLanguage } from "../hooks/useLanguage";
 import { useAuth } from "../hooks/useAuth";
 import { SubmitButton } from "../components/ui/SubmitButton";
-import { Skeleton } from "../components/States";
+import { Empty, Skeleton } from "../components/States";
 import { GoogleLocationPicker } from "../components/GoogleLocationPicker";
 import { onceKeys } from "../services/once";
 import { amount } from "../utils/format";
@@ -30,7 +30,6 @@ interface SlotInfo {
 export function Book() {
   const [once] = useState(onceKeys);
   const { data: vehicles, loading: loadingVehicles } = useApi<Vehicle[]>("/api/vehicles/");
-  const { data: serviceTypes, loading: loadingServices } = useApi<ServiceType[]>("/api/service-types/");
   const { data: serviceCenters, loading: loadingCenters } = useApi<ServiceCenter[]>("/api/service-centers/");
 
   const [params] = useSearchParams();
@@ -49,7 +48,7 @@ export function Book() {
   const { user, refresh } = useAuth();
   const [contactPhone, setContactPhone] = useState(user?.phone ?? "");
   const [couponInput, setCouponInput] = useState("");
-  const [coupon, setCoupon] = useState<{ code: string; discount: number; serviceTypeId: number | string } | null>(null);
+  const [coupon, setCoupon] = useState<{ code: string; discount: number; serviceTypeId: number | string; vehicleId: string } | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
@@ -59,6 +58,11 @@ export function Book() {
     if (selectedVehicleId) return selectedVehicleId;
     return vehicles?.[0]?.id || vehicles?.[0]?._id || "";
   }, [selectedVehicleId, vehicles]);
+
+  // Prices depend on the car, so the packages are asked for again when another car is chosen
+  const { data: serviceTypes, loading: loadingServices, error: servicesError } = useApi<ServiceType[]>(
+    effectiveVehicleId ? `/api/service-types/?vehicle=${effectiveVehicleId}` : null
+  );
 
   const effectiveServiceType = useMemo(() => {
     if (!serviceTypes?.length) return null;
@@ -87,9 +91,9 @@ export function Book() {
     return vehicles?.find((v) => String(v.id || v._id) === String(effectiveVehicleId));
   }, [effectiveVehicleId, vehicles]);
 
-  // A coupon was checked against one package; it only counts while that package is still selected
-  const appliedCoupon = coupon && effectiveServiceType && String(coupon.serviceTypeId) === String(effectiveServiceType.id) ? coupon : null;
-  const packagePrice = Number(effectiveServiceType?.base_price ?? 0);
+  // A coupon was checked against one package and car; it only counts while that package and car are still selected
+  const appliedCoupon = coupon && effectiveServiceType && coupon.vehicleId === String(effectiveVehicleId) && String(coupon.serviceTypeId) === String(effectiveServiceType.id) ? coupon : null;
+  const packagePrice = Number(effectiveServiceType?.price ?? 0);
   const finalPrice = Math.max(0, packagePrice - (appliedCoupon?.discount ?? 0));
   const { data: health } = useApi<{ tax_rate?: string }>("/api/health-check/");
   const taxRate = Number(health?.tax_rate ?? 0.18);
@@ -102,9 +106,9 @@ export function Book() {
     try {
       const res = await api<{ code: string; discount: number | string }>("/api/coupons/check/", {
         method: "POST",
-        body: JSON.stringify({ code: couponInput.trim(), service_type: effectiveServiceType.id }),
+        body: JSON.stringify({ code: couponInput.trim(), service_type: effectiveServiceType.id, vehicle: effectiveVehicleId }),
       });
-      setCoupon({ code: res.code, discount: Number(res.discount), serviceTypeId: effectiveServiceType.id });
+      setCoupon({ code: res.code, discount: Number(res.discount), serviceTypeId: effectiveServiceType.id, vehicleId: String(effectiveVehicleId) });
       push({ title: t("book.couponApplied", { code: res.code }) });
     } catch (err) {
       setCoupon(null);
@@ -162,9 +166,12 @@ export function Book() {
     }
   }
 
-  if (loadingVehicles || loadingServices || loadingCenters) {
+  if (loadingVehicles || (loadingServices && !serviceTypes) || loadingCenters) {
     return <Skeleton className="h-96" />;
   }
+
+  // Never show another car's prices when the ones for this car did not arrive
+  if (servicesError) return <Empty title={t("book.noPrices")} hint={servicesError} />;
 
   if (!vehicles?.length) {
     return (
@@ -301,12 +308,12 @@ export function Book() {
         >
           {serviceTypes?.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}: ₹{amount(s.base_price)} + GST ({s.estimated_duration})
+              {s.name}: ₹{amount(s.price)} + GST ({s.estimated_duration})
             </option>
           ))}
         </select>
         {effectiveServiceType && (
-          <p className="mt-1 text-xs text-zinc-500 italic">{effectiveServiceType.description}</p>
+          <p className="mt-1 text-xs text-zinc-500 italic">{effectiveServiceType.description} {t("book.priceNote")}</p>
         )}
       </label>
 
@@ -480,7 +487,7 @@ export function Book() {
         </section>
       )}
 
-      <SubmitButton busy={submitting} busyLabel={t("book.submitting")} className="w-full rounded-2xl py-3.5 text-base">
+      <SubmitButton disabled={loadingServices} busy={submitting} busyLabel={t("book.submitting")} className="w-full rounded-2xl py-3.5 text-base">
         {t("book.submit")}
       </SubmitButton>
     </form>

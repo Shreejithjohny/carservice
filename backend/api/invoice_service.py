@@ -42,7 +42,9 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
         raise InvoiceError("This invoice is already paid and can no longer be changed.", 409)
 
     # 1. Base service charge
-    if booking.service_type and hasattr(booking.service_type, "base_price"):
+    if booking.package_price is not None:
+        subtotal = Decimal(str(booking.package_price))
+    elif booking.service_type and hasattr(booking.service_type, "base_price"):
         subtotal = Decimal(str(booking.service_type.base_price))
     elif booking.estimated_cost and booking.estimated_cost > 0:
         subtotal = Decimal(str(booking.estimated_cost))

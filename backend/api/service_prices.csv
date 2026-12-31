@@ -1,0 +1,58 @@
+brand,model,fuel,Oil Change,General Service,Engine Service,AC Service,Brake Service,Battery Service,Tyre Service,Full Inspection,source
+Audi,A4,,12469,16999,22899,3299,3649,15999,1499,1299,scaled from GoMechanic Audi basic
+Audi,Q5,,15199,20749,27899,3299,3649,15999,1499,1299,scaled from GoMechanic Audi basic
+BMW,3 Series Gran Limousine,,13869,18949,25449,3299,3649,15999,1499,1299,scaled from GoMechanic BMW basic
+BMW,5 Series,,15699,21399,28799,3299,3649,15999,1499,1299,scaled from GoMechanic BMW basic
+BMW,X5,,18699,25499,34349,3299,3649,15999,1499,1299,scaled from GoMechanic BMW basic
+BYD,Atto 3,,,3799,,2999,1150,4249,1099,999,scaled from tata-nexon
+BYD,Seal,,,4249,,2999,1150,4249,1099,999,scaled from tata-nexon
+Citroen,C3,,3699,4499,8049,2349,1030,5549,899,899,scaled from maruti-suzuki-baleno
+Honda,Amaze,,2899,3549,6349,2349,1150,4399,1099,999,scaled from maruti-suzuki-baleno
+Honda,City,,4014,5061,7295,2749,1150,4999,1099,899,GoMechanic
+Honda,Elevate,,3049,3899,5349,2949,1150,5449,1099,999,scaled from hyundai-creta
+Hyundai,Creta,,3744,4821,6605,2949,1150,5649,1099,999,GoMechanic
+Hyundai,Venue,,3099,3999,5599,2999,1150,4999,1099,999,scaled from tata-nexon
+Hyundai,Verna,,4399,5549,7999,2749,1150,5449,1099,999,scaled from honda-city
+Hyundai,i20,,2999,3649,6499,2349,1030,4499,899,899,scaled from maruti-suzuki-baleno
+Jaguar,F-Pace,,25969,30269,34069,3399,3649,15999,1499,1299,GoMechanic
+Jeep,Compass,,6099,8849,11749,2799,1150,11749,1299,999,scaled from toyota-innova-crysta
+Kia,Carens,,2099,3649,5149,2499,1150,5449,1099,999,scaled from kia-seltos
+Kia,Seltos,,2149,3749,5299,2499,1150,5649,1099,999,GoMechanic
+Kia,Sonet,,2099,3649,5149,2499,1150,5449,1099,999,scaled from kia-seltos
+Land Rover,Defender,,15849,21599,29099,3299,3649,15999,1499,1299,scaled from mercedes-benz-gle
+Land Rover,Range Rover Velar,,16549,22599,30449,3299,3649,15999,1499,1299,scaled from mercedes-benz-gle
+MG,Astor,,3249,4199,5749,2949,1150,5899,1099,999,scaled from hyundai-creta
+MG,Hector,,3499,5099,6749,2799,1150,6749,1299,999,scaled from toyota-innova-crysta
+MG,ZS EV,,,4249,,2999,1150,4249,1099,999,scaled from tata-nexon
+Mahindra,Bolero Neo,,3599,4649,6499,2999,1150,5749,1299,999,scaled from tata-nexon
+Mahindra,Scorpio N,,3599,5199,6949,2799,1150,6949,1299,999,scaled from toyota-innova-crysta
+Mahindra,Thar,,3499,5099,6749,2799,1150,6749,1299,999,scaled from toyota-innova-crysta
+Mahindra,XUV700,,4299,6199,8249,2799,1150,8249,1299,999,scaled from toyota-innova-crysta
+Maruti Suzuki,Baleno,,2719,3319,5919,2349,1030,4099,899,899,GoMechanic
+Maruti Suzuki,Brezza,,3049,3949,5499,2999,1150,4849,1099,999,scaled from tata-nexon
+Maruti Suzuki,Ertiga,,3049,3949,5499,2999,1150,4849,1099,999,scaled from tata-nexon
+Maruti Suzuki,Fronx,,2849,3499,6249,2349,1030,4349,899,899,scaled from maruti-suzuki-baleno
+Maruti Suzuki,Grand Vitara,,3849,4949,6949,2999,1150,6149,1099,999,scaled from tata-nexon
+Maruti Suzuki,Swift,,2619,3319,5469,2049,1030,3749,899,899,GoMechanic
+Mercedes-Benz,C-Class,,12669,17291,23269,3299,3649,15999,1499,1299,GoMechanic
+Mercedes-Benz,E-Class,,15099,20599,27749,3299,3649,15999,1499,1299,scaled from mercedes-benz-c-class
+Mercedes-Benz,GLE,,17049,23299,31299,3299,3649,15999,1499,1299,scaled from mercedes-benz-c-class
+Nissan,Magnite,,2899,3549,6349,2349,1030,4399,899,899,scaled from maruti-suzuki-baleno
+Renault,Kiger,,3099,3799,6749,2349,1030,4699,899,899,scaled from maruti-suzuki-baleno
+Renault,Triber,,2999,3649,6499,2349,1150,4499,1099,999,scaled from maruti-suzuki-baleno
+Skoda,Kodiaq,,9299,13049,17049,3199,1150,15999,1299,999,scaled from toyota-fortuner
+Skoda,Kushaq,,4899,6299,8599,2949,1150,8799,1099,999,scaled from hyundai-creta
+Skoda,Slavia,,4899,6299,8599,2949,1150,8799,1099,999,scaled from hyundai-creta
+Tata,Harrier,,3949,5749,7649,2799,1150,7599,1299,999,scaled from toyota-innova-crysta
+Tata,Nexon,,3398,4398,6148,2999,899,5449,1099,999,GoMechanic
+Tata,Nexon,Electric,,2699,,2999,899,4249,1099,999,scaled from tata-nexon
+Tata,Punch,,2799,3399,6099,2349,1030,4199,899,899,scaled from maruti-suzuki-baleno
+Tata,Safari,,4199,6099,8099,2799,1150,8099,1299,999,scaled from toyota-innova-crysta
+Tata,Tiago,,2699,3449,5649,2049,1030,4099,899,899,scaled from maruti-suzuki-swift
+Toyota,Fortuner,,4931,6904,9026,3199,999,10599,1299,999,GoMechanic
+Toyota,Innova Crysta,,4431,6404,8526,2799,899,8499,1299,999,GoMechanic
+Toyota,Innova Hycross,,4149,5949,7949,2799,1150,7949,1299,999,scaled from toyota-innova-crysta
+Toyota,Urban Cruiser Taisor,,2849,3499,6249,2349,1030,4349,899,899,scaled from maruti-suzuki-baleno
+Volkswagen,Taigun,,5199,6699,9199,2949,1150,9399,1099,999,scaled from hyundai-creta
+Volkswagen,Virtus,,5199,6699,9199,2949,1150,9399,1099,999,scaled from hyundai-creta
+Volvo,XC60,,12269,16119,23269,3299,3649,15999,1499,999,GoMechanic
