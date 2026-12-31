@@ -6,7 +6,7 @@ bad input, roles can't be chosen, records of others stay closed, and request lim
 from unittest import mock
 
 from django.core.cache import caches
-from django.test import Client
+from django.test import Client, override_settings
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
@@ -117,6 +117,7 @@ class RoleSpoofingTests(SecurityTestCase):
 
 
 class OtherPeoplesRecordsTests(SecurityTestCase):
+    @override_settings(PAYMENT_GATEWAY="mock")  # with payments off, paying answers 503 before it looks at the invoice
     def test_reading_changing_and_deleting_by_id_fails(self):
         invoice = Invoice.objects.create(booking=self.booking, customer=self.owner, vehicle=self.vehicle, grand_total=1)
         alert = Notification.objects.create(user=self.owner, title="Private")
