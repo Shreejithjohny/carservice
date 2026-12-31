@@ -141,15 +141,17 @@ export function SearchableSelect({
           {found.map((option, i) => {
             const isSelected = option === selected;
             return (
-              <div
+              <button
                 key={option.id}
+                type="button"
+                tabIndex={-1} // the arrow keys and Enter work from the search field
                 id={`${id}-${option.id}`}
                 role="option"
                 aria-selected={isSelected}
                 data-active={i === active}
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => choose(option)}
-                className={`flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs font-medium ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium ${
                   isSelected ? "bg-brand font-bold text-white" : "text-zinc-800 dark:text-zinc-200"
                 } ${i === active ? (isSelected ? "ring-2 ring-inset ring-white/70" : "bg-zinc-100 dark:bg-zinc-800") : ""}`}
               >
@@ -158,7 +160,7 @@ export function SearchableSelect({
                   {option.sublabel && <span className={`ml-2 text-[11px] ${isSelected ? "text-white" : "text-zinc-500"}`}>· {option.sublabel}</span>}
                 </span>
                 {isSelected && <Check aria-hidden size={14} />}
-              </div>
+              </button>
             );
           })}
         </div>

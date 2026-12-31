@@ -130,6 +130,12 @@ test("a menu grows out of the button that opened it", async ({ page }) => {
   await page.keyboard.type("hon");
   await page.keyboard.press("Enter");
   await expect(trigger).toContainText("Honda");
+  // Mouse
+  await trigger.click();
+  await list.getByRole("option", { name: "Hyundai" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(trigger).toContainText("Hyundai");
+  await expect(trigger).toBeFocused();
   await trigger.click();
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);

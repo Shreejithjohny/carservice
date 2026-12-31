@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -25,7 +26,8 @@ if not SECRET_KEY:
         raise ImproperlyConfigured(
             "SECRET_KEY must be set when DEBUG is off. Copy backend/.env.example to backend/.env for local development."
         )
-    SECRET_KEY = "django-insecure-local-development-only-key"
+    # Local development and tests only: the same on every start, so you stay signed in, but not written in the code
+    SECRET_KEY = hashlib.sha256(f"doorstep local development {BASE_DIR}".encode()).hexdigest()
 elif SECRET_KEY.startswith("django-insecure") and not (DEBUG or TESTING):
     raise ImproperlyConfigured("Replace the placeholder SECRET_KEY with a long random value before running with DEBUG off.")
 

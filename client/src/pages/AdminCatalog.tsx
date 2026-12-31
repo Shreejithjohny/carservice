@@ -66,7 +66,7 @@ export function AdminCatalog() {
       });
       push({ title: `Brand "${newBrandName}" created successfully` });
       setNewBrandName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add brand", tone: "err" });
     } finally {
@@ -89,7 +89,7 @@ export function AdminCatalog() {
       });
       push({ title: `Model "${newModelName}" added successfully` });
       setNewModelName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add model", tone: "err" });
     } finally {
@@ -113,7 +113,7 @@ export function AdminCatalog() {
       });
       push({ title: `Variant "${newVariantName}" added successfully` });
       setNewVariantName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add variant", tone: "err" });
     } finally {
@@ -128,7 +128,7 @@ export function AdminCatalog() {
         body: JSON.stringify({ is_active: !brand.is_active }),
       });
       push({ title: `Brand ${brand.name} ${!brand.is_active ? "activated" : "deactivated"}` });
-      loadAllData();
+      await loadAllData();
     } catch {
       push({ title: "Failed to update brand status", tone: "err" });
     }
