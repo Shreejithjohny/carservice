@@ -27,6 +27,11 @@ problem at once.
 
 Optional: `GOOGLE_CLIENT_ID`, `RAZORPAY_*`, `VAPID_*` (see `docs/AFTER_HOSTING.md`),
 `MEDIA_ROOT` (where uploaded photos are stored), `WEB_CONCURRENCY` (worker processes, default 2).
+`TRUSTED_PROXY_COUNT` (how many proxies in front of the server add to `X-Forwarded-For`, default 1; the
+sign-in limits count by visitor IP address, so check it for your host), `CSP_CONNECT_EXTRA` (extra
+addresses the website may load data from, only needed with your own `VITE_MAP_STYLE_URL`).
+
+A `DATABASE_URL` with a full internet hostname is always connected to with TLS (`sslmode=require`).
 
 ## 2. Deploy
 

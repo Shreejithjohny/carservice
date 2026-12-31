@@ -1022,3 +1022,13 @@ class PushSubscription(models.Model):
 
     def __str__(self):
         return f"Push subscription of {self.user.email}"
+
+
+class RevokedSession(models.Model):
+    """A signed-out session's token id, kept until the token would have expired by itself."""
+
+    jti = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    def __str__(self):
+        return self.jti

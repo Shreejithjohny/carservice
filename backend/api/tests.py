@@ -1025,7 +1025,7 @@ class RepairEvidenceUploadTests(TestCase):
         res = self.upload("brake.html", buf.getvalue(), "image/jpeg")
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
         self.assertEqual(res.data["media_type"], "PHOTO")
-        self.assertTrue(res.data["file"].endswith(".jpg"))
+        self.assertTrue(res.data["file"].partition("?")[0].endswith(".jpg"))
         self.assertNotIn("brake", res.data["file"])
 
     def test_disguised_or_missing_files_are_rejected(self):
@@ -2319,7 +2319,7 @@ class GoogleSignInTests(TestCase):
         self.assertIn("access", res.data)
 
     def test_existing_account_signs_in_by_email_and_lockout_is_cleared(self):
-        user = User.objects.create_user(username="meera", email="Meera@Gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER)
+        user = User.objects.create_user(username="meera", email="Meera@Gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER, is_verified=True)
         user.password_attempts = 3
         user.password_locked_until = timezone.now() + timedelta(minutes=10)
         user.save()
@@ -2373,7 +2373,7 @@ class GoogleSignInTests(TestCase):
         self.assertEqual(login.status_code, status.HTTP_200_OK)
 
     def test_password_sign_in_or_old_google_sign_in_still_needs_the_current_password(self):
-        User.objects.create_user(username="meera", email="meera@gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER)
+        User.objects.create_user(username="meera", email="meera@gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER, is_verified=True)
         password_token = self.client.post(
             "/api/auth/login/", {"identifier": "meera@gmail.com", "password": "Garage#Blue77"}, format="json"
         ).data["access"]
@@ -3017,6 +3017,12 @@ class ProductionSettingsTests(TestCase):
         self.assertIn("ALLOW_TEST_PAYMENTS=True", self.load(PAYMENT_GATEWAY="mock").stderr)
         demo = self.load(PAYMENT_GATEWAY="mock", ALLOW_TEST_PAYMENTS="True")
         self.assertEqual(demo.returncode, 0, demo.stderr[-400:])
+
+    def test_a_database_reached_over_the_internet_is_always_encrypted(self):
+        remote = json.loads(self.load(DATABASE_URL="postgres://u:p@db.example.com/doorstep").stdout)
+        self.assertEqual(remote["options"], {"sslmode": "require"})
+        internal = json.loads(self.load(DATABASE_URL="postgres://u:p@dpg-abc123-a/doorstep").stdout)
+        self.assertEqual(internal["options"], {})
 
     def test_razorpay_with_keys_and_mysql_url(self):
         run = self.load(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="rzp_live_x", RAZORPAY_KEY_SECRET="s",

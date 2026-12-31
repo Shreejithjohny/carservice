@@ -1,5 +1,4 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
 
 urlpatterns = [
@@ -12,7 +11,8 @@ urlpatterns = [
     path("auth/change-password/", views.change_password, name="change_password"),
     path("auth/avatar/", views.my_avatar, name="my_avatar"),
     path("avatars/<str:token>.jpg", views.avatar_image, name="avatar_image"),
-    path("auth/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("auth/refresh/", views.refresh_session, name="token_refresh"),
+    path("auth/logout/", views.logout, name="logout"),
     path("auth/me/", views.me, name="auth_me"),
 
     # Vehicle Catalog Endpoints

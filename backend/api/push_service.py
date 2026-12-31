@@ -31,6 +31,24 @@ RECORD_SIZE = 4096
 MAX_PAYLOAD = 3000  # stays inside one encrypted record and every push service's size limit
 
 
+# Where browsers' push subscriptions point (Chrome/Edge/Android, Firefox, Safari, Windows). The server
+# sends requests to these addresses, so a made-up one could aim it at an internal system.
+PUSH_HOSTS = ("fcm.googleapis.com", "jmt17.google.com", "web.push.apple.com")
+PUSH_HOST_SUFFIXES = (".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com")
+
+
+def is_push_service(endpoint: str) -> bool:
+    try:
+        parts = urlsplit(endpoint)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https" and port in (None, 443) and parts.username is None
+        and (host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES))
+    )
+
+
 def b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
@@ -94,6 +112,9 @@ def _vapid_authorization(endpoint: str) -> str:
 
 def send_to_subscription(subscription: PushSubscription, payload: dict) -> bool:
     """Sends one push message. Deletes the subscription when the browser has dropped it."""
+    if not is_push_service(subscription.endpoint):  # saved before addresses were checked
+        subscription.delete()
+        return False
     body = encrypt_payload(json.dumps(payload).encode()[:MAX_PAYLOAD], subscription.p256dh, subscription.auth)
     response = requests.post(
         subscription.endpoint,
@@ -106,6 +127,7 @@ def send_to_subscription(subscription: PushSubscription, payload: dict) -> bool:
             "Urgency": "high",
         },
         timeout=10,
+        allow_redirects=False,
     )
     if response.status_code in (404, 410):  # unsubscribed or expired
         subscription.delete()

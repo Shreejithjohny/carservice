@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, clearSession, currentToken, isSignedOutError } from "./api";
+import type { User } from "../types";
+import { api, ApiError, clearSession, currentToken, isSignedOutError, saveSession } from "./api";
 
 const store = new Map<string, string>();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // Token-shaped values (three base64url parts), as the server issues them
+const OLD = "aGVhZGVy.b2xkLWFjY2Vzcw.c2ln";
 const NEW = "aGVhZGVy.bmV3LWFjY2Vzcw.c2ln";
-const R2 = "aGVhZGVy.bmV3LXJlZnJlc2g.c2ln";
+const USER = { id: 1, email: "a@example.com", role: "customer", name: "A" } as unknown as User;
 
 beforeEach(() => {
   store.clear();
@@ -15,7 +17,7 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),
   });
-  clearSession(); // forget any token renewed by the previous test
+  clearSession(); // forget the previous test's token
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,51 +25,59 @@ function authHeader(call: unknown[]) {
   return new Headers((call[1] as RequestInit).headers).get("Authorization");
 }
 
-describe("api", () => {
-  it("renews an expired access token with the refresh token and repeats the request", async () => {
-    store.set("doorstep_token", "old");
-    store.set("doorstep_refresh_token", "r1");
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === "/api/auth/refresh/") return json(200, { access: NEW, refresh: R2 });
-      return new Headers(init?.headers).get("Authorization") === `Bearer ${NEW}` ? json(200, { ok: true }) : json(401, { detail: "Token expired" });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+const isRefresh = (call: unknown[]) => call[0] === "/api/auth/refresh/";
 
+/** A server that accepts only the NEW token and hands it out on refresh. */
+function serverWithSession() {
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/auth/refresh/") return json(200, { access: NEW });
+    return new Headers(init?.headers).get("Authorization") === `Bearer ${NEW}` ? json(200, { ok: true }) : json(401, { detail: "Token expired" });
+  });
+}
+
+describe("api", () => {
+  it("keeps tokens out of browser storage and removes ones an older version left there", () => {
+    store.set("doorstep_token", "x");
+    store.set("doorstep_refresh_token", "y");
+    saveSession(NEW, USER);
+    expect(currentToken()).toBe(NEW);
+    expect([...store.keys()]).toEqual(["doorstep_user"]);
+    expect(store.get("doorstep_user")).not.toContain(NEW);
+  });
+
+  it("renews an expired access token and repeats the request", async () => {
+    saveSession(OLD, USER);
+    const fetchMock = serverWithSession();
+    vi.stubGlobal("fetch", fetchMock);
     await expect(api("/api/bookings/")).resolves.toEqual({ ok: true });
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["/api/bookings/", "/api/auth/refresh/", "/api/bookings/"]);
     expect(authHeader(fetchMock.mock.calls[2])).toBe(`Bearer ${NEW}`);
-    // The renewed token is kept in memory only: browser storage is untouched
-    expect(currentToken()).toBe(NEW);
-    expect(store.get("doorstep_token")).toBe("old");
-    expect(store.get("doorstep_refresh_token")).toBe("r1");
-
     // The next request uses it straight away, without another refresh
     await api("/api/bookings/");
-    expect(fetchMock.mock.calls.map((c) => c[0]).filter((u) => u === "/api/auth/refresh/")).toHaveLength(1);
-
-    // Signing out, or signing in again, drops it
+    expect(fetchMock.mock.calls.filter(isRefresh)).toHaveLength(1);
     clearSession();
     expect(currentToken()).toBeNull();
   });
 
-  it("refreshes once when several requests fail together", async () => {
-    store.set("doorstep_token", "old");
-    store.set("doorstep_refresh_token", "r1");
-    let refreshes = 0;
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === "/api/auth/refresh/") {
-        refreshes += 1;
-        return json(200, { access: NEW });
-      }
-      return new Headers(init?.headers).get("Authorization") === `Bearer ${NEW}` ? json(200, {}) : json(401, {});
-    }));
+  it("after a page reload gets one token for all requests, before sending them", async () => {
+    store.set("doorstep_user", JSON.stringify(USER));
+    const fetchMock = serverWithSession();
+    vi.stubGlobal("fetch", fetchMock);
     await Promise.all([api("/a"), api("/b"), api("/c")]);
-    expect(refreshes).toBe(1);
+    expect(fetchMock.mock.calls.filter(isRefresh)).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
-  it("reports a signed-out error when the refresh token is refused or missing", async () => {
-    store.set("doorstep_token", "old");
-    store.set("doorstep_refresh_token", "bad");
+  it("refreshes once when several requests fail together", async () => {
+    saveSession(OLD, USER);
+    const fetchMock = serverWithSession();
+    vi.stubGlobal("fetch", fetchMock);
+    await Promise.all([api("/a"), api("/b"), api("/c")]);
+    expect(fetchMock.mock.calls.filter(isRefresh)).toHaveLength(1);
+  });
+
+  it("reports a signed-out error when the session is refused", async () => {
+    saveSession(OLD, USER);
     vi.stubGlobal("fetch", vi.fn(async () => json(401, { detail: "Token is invalid" })));
     const err = await api("/api/auth/me/").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
@@ -75,28 +85,27 @@ describe("api", () => {
   });
 
   it("never uses a refresh answer that is not token-shaped", async () => {
-    store.set("doorstep_token", "old");
-    store.set("doorstep_refresh_token", "r1");
+    saveSession(OLD, USER);
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url === "/api/auth/refresh/" ? json(200, { access: "<script>alert(1)</script>", refresh: { not: "a string" } }) : json(401, {}),
+      url === "/api/auth/refresh/" ? json(200, { access: "<script>alert(1)</script>" }) : json(401, {}),
     ));
     await expect(api("/api/bookings/")).rejects.toBeInstanceOf(ApiError);
-    expect(currentToken()).toBe("old");
-    expect(store.get("doorstep_token")).toBe("old");
+    expect(currentToken()).toBe(OLD);
   });
 
-  it("does not try to refresh a wrong-password answer or other errors", async () => {
+  it("does not try to refresh a wrong-password answer, even with an old session around", async () => {
+    store.set("doorstep_user", JSON.stringify(USER));
     const fetchMock = vi.fn(async () => json(401, { error: "Invalid email or password." }));
     vi.stubGlobal("fetch", fetchMock);
     await expect(api("/api/auth/login/", { method: "POST", body: "{}" })).rejects.toThrow("Invalid email or password.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("a network failure is not a sign-out", async () => {
-    store.set("doorstep_token", "t");
+  it("a network failure or a restarting server is not a sign-out", async () => {
+    store.set("doorstep_user", JSON.stringify(USER));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
-    const err = await api("/api/auth/me/").catch((e: unknown) => e);
-    expect(isSignedOutError(err)).toBe(false);
-    expect(isSignedOutError(new ApiError(500, "Server error"))).toBe(false);
+    expect(isSignedOutError(await api("/api/auth/me/").catch((e: unknown) => e))).toBe(false);
+    vi.stubGlobal("fetch", vi.fn(async () => json(502, {})));
+    expect(isSignedOutError(await api("/api/auth/me/").catch((e: unknown) => e))).toBe(false);
   });
 });

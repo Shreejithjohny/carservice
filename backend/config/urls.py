@@ -2,8 +2,9 @@ from django.contrib import admin
 from django.http import FileResponse, JsonResponse
 from django.urls import include, path, re_path
 from django.conf import settings
-from django.views.static import serve
 from django.views.decorators.http import require_safe
+
+from api.media_storage import media_file
 
 
 @require_safe
@@ -39,8 +40,8 @@ urlpatterns = [
     # because that address belongs to the website's admin area.
     path('django-admin/', admin.site.urls),
     path('api/', include('api.urls')),
-    # Uploaded photos and videos
-    re_path(r'^media/(?P<path>.*)$', require_safe(serve), {'document_root': settings.MEDIA_ROOT}),
+    # Uploaded photos and videos (signed links only)
+    re_path(r'^media/(?P<path>.*)$', media_file, name='media_file'),
 ]
 
 if settings.SERVE_FRONTEND:

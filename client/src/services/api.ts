@@ -1,4 +1,4 @@
-import { TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY, type User } from "../types";
+import { USER_KEY, type User } from "../types";
 
 const BASE = "";
 
@@ -21,46 +21,63 @@ function jwtOrNull(value: unknown): string | null {
   return match ? match[0] : null;
 }
 
-// A renewed access token lives only in memory (never written to browser storage). After a page
-// reload the stored, expired token is renewed again with the stored refresh token.
-let renewedToken: string | null = null;
-let refreshing: Promise<boolean> | null = null;
+// The access token lives only in memory (never in browser storage, where any script could read it).
+// After a page reload a new one comes from the session cookie, which scripts can't read at all.
+let accessToken: string | null = null;
+let refreshing: Promise<RefreshResult> | null = null;
 
-/** The access token to send: the renewed one if there is one, else the one stored at sign-in. */
+/** "unavailable" = the server couldn't be asked, so the session may still be fine. */
+type RefreshResult = "renewed" | "refused" | "unavailable";
+
+// Tokens that older versions of the site kept in browser storage
+const OLD_KEYS = ["doorstep_token", "doorstep_refresh_token"];
+
 export function currentToken(): string | null {
-  return renewedToken ?? localStorage.getItem(TOKEN_KEY);
+  return accessToken;
 }
 
-/**
- * Gets a new access token with the refresh token (the access token only lives for an hour; the
- * refresh token from sign-in lasts a week).
- * Several requests failing at once share one refresh. False when there is nothing to refresh
- * with or the server refuses it, i.e. the person really has to sign in again.
- */
-function refreshAccessToken(): Promise<boolean> {
-  refreshing ??= (async () => {
-    const refresh = localStorage.getItem(REFRESH_TOKEN_KEY);
-    if (!refresh) return false;
+/** True when someone signed in on this browser (their session may have ended since). */
+export function hasSession(): boolean {
+  return accessToken !== null || localStorage.getItem(USER_KEY) !== null;
+}
+
+/** Gets a new access token with the session cookie. Requests failing together share one refresh. */
+function refreshAccessToken(): Promise<RefreshResult> {
+  refreshing ??= (async (): Promise<RefreshResult> => {
     try {
-      const res = await fetch(`${BASE}/api/auth/refresh/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh }),
-      });
-      if (!res.ok) return false;
+      const res = await fetch(`${BASE}/api/auth/refresh/`, { method: "POST", credentials: "same-origin" });
+      if (!res.ok) return res.status === 401 ? "refused" : "unavailable";
       const data = (await res.json()) as { access?: unknown };
       // Only ever use something shaped like a token, whatever the response contains
       const access = jwtOrNull(data.access);
-      if (!access) return false;
-      renewedToken = access;
-      return true;
+      if (!access) return "refused";
+      accessToken = access;
+      return "renewed";
     } catch {
-      return false;
+      return "unavailable";
     }
   })().finally(() => {
     refreshing = null;
   });
   return refreshing;
+}
+
+// These start a session, so they never need (or wait for) an earlier one
+const SIGN_IN_PATH = /^\/api\/auth\/(login|register|google|bypass-login)\//;
+
+/** Sends a request, getting a new access token first (after a reload) or once more (when it expired). */
+async function sendAuthorized(path: string, init: RequestInit): Promise<Response> {
+  const signedIn = hasSession() && !SIGN_IN_PATH.test(path);
+  if (signedIn && !accessToken && (await refreshAccessToken()) === "unavailable") {
+    throw new ApiError(503, "Couldn't reach the server. Please try again.");
+  }
+  const res = await send(path, init);
+  if (res.status === 401 && signedIn) {
+    const result = await refreshAccessToken();
+    if (result === "renewed") return send(path, init);
+    if (result === "unavailable") throw new ApiError(503, "Couldn't reach the server. Please try again.");
+  }
+  return res;
 }
 
 function send(path: string, init: RequestInit): Promise<Response> {
@@ -79,12 +96,7 @@ function send(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const hadToken = Boolean(currentToken());
-  let res = await send(path, init);
-  // An expired access token: get a new one with the refresh token and try once more
-  if (res.status === 401 && hadToken && (await refreshAccessToken())) {
-    res = await send(path, init);
-  }
+  const res = await sendAuthorized(path, init);
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
@@ -104,14 +116,14 @@ export function isSignedOutError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+/** Ends the session on the server and removes its cookie. Works after clearSession(). */
+export async function endServerSession(): Promise<void> {
+  await fetch(`${BASE}/api/auth/logout/`, { method: "POST", credentials: "same-origin", keepalive: true }).catch(() => undefined);
+}
+
 /** Downloads an authenticated file (e.g. an invoice PDF) and hands it to the browser as a download. */
 export async function downloadFile(path: string, filename: string) {
-  const authorized = () => {
-    const token = currentToken();
-    return fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  };
-  let res = await authorized();
-  if (res.status === 401 && (await refreshAccessToken())) res = await authorized();
+  const res = await sendAuthorized(path, {});
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, (data as { error?: string }).error || "Download failed");
@@ -124,12 +136,14 @@ export async function downloadFile(path: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function saveSession(token: string, user: User, refreshToken?: string) {
-  renewedToken = null; // a new sign-in replaces any token renewed for the previous one
-  localStorage.setItem(TOKEN_KEY, token);
-  if (refreshToken) {
-    localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-  }
+/** After a password change: the old tokens stopped working and the server sent a new one. */
+export function replaceToken(token: string) {
+  accessToken = jwtOrNull(token);
+}
+
+export function saveSession(token: string, user: User) {
+  replaceToken(token);
+  OLD_KEYS.forEach((key) => localStorage.removeItem(key));
   // Standardize role to lowercase for frontend routes
   const normalizedUser: User = {
     ...user,
@@ -140,9 +154,8 @@ export function saveSession(token: string, user: User, refreshToken?: string) {
 }
 
 export function clearSession() {
-  renewedToken = null;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  accessToken = null;
+  OLD_KEYS.forEach((key) => localStorage.removeItem(key));
   localStorage.removeItem(USER_KEY);
 }
 

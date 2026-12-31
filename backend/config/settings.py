@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import timedelta
 import dotenv
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
@@ -49,6 +50,9 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so these headers are also on the website files WhiteNoise serves
+    "config.middleware.SecurityHeadersMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     # Serves the built website (client/dist) and Django's static files straight from this server
@@ -104,6 +108,9 @@ def database_from_url(url):
     options = {key: values[-1] for key, values in parse_qs(parts.query).items()}  # e.g. ?sslmode=require
     if engines[parts.scheme] == "mysql":
         options = {"charset": "utf8mb4", "init_command": "SET sql_mode='STRICT_TRANS_TABLES'", **options}
+    elif "." in config["HOST"] and config["HOST"] != "127.0.0.1":
+        # A database reached over the internet: refuse to send customer data unencrypted
+        options.setdefault("sslmode", "require")
     if options:
         config["OPTIONS"] = options
     return config
@@ -120,7 +127,7 @@ elif USE_MYSQL:
             "ENGINE": "django.db.backends.mysql",
             "NAME": os.getenv("DB_NAME", "smart_doorstep_db"),
             "USER": os.getenv("DB_USER", "root"),
-            "PASSWORD": os.getenv("DB_PASSWORD", "root"),
+            "PASSWORD": os.getenv("DB_PASSWORD", ""),
             "HOST": os.getenv("DB_HOST", "127.0.0.1"),
             "PORT": os.getenv("DB_PORT", "3306"),
             "OPTIONS": {
@@ -140,6 +147,8 @@ else:
 
 # Custom User Model
 AUTH_USER_MODEL = "api.User"
+# Password sign-in with a lockout, also used by the Django admin site
+AUTHENTICATION_BACKENDS = ["api.login_security.LockoutBackend"]
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -174,7 +183,7 @@ if SERVE_FRONTEND:
 # Vite puts a content hash in these file names, so browsers may cache them for a year
 WHITENOISE_IMMUTABLE_FILE_TEST = lambda path, url: url.startswith("/assets/")  # noqa: E731
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "api.media_storage.SignedMediaStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
 
@@ -194,6 +203,32 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # keeps the protection for the page while letting it receive the answer from popups it opened.
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin-allow-popups"
 
+# Content Security Policy: the only places the website may load code, pictures and data from. If
+# malicious HTML ever reached a page, the browser would refuse to run its scripts.
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [
+        CSP.SELF, CSP.WASM_UNSAFE_EVAL,  # WebAssembly: the number plate reader
+        "https://accounts.google.com/gsi/client", "https://*.razorpay.com", "https://maps.googleapis.com",
+    ],
+    "worker-src": [CSP.SELF, "blob:"],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://fonts.googleapis.com", "https://accounts.google.com/gsi/style"],
+    "font-src": [CSP.SELF, "data:", "https://fonts.gstatic.com"],
+    "img-src": [CSP.SELF, "data:", "blob:", "https:"],
+    "media-src": [CSP.SELF, "blob:", "https:"],
+    "connect-src": [
+        CSP.SELF, "data:", "blob:", "https://tiles.openfreemap.org", "https://accounts.google.com/gsi/",
+        "https://*.razorpay.com", "https://maps.googleapis.com",
+        # Another map (VITE_MAP_STYLE_URL) needs its address here, e.g. CSP_CONNECT_EXTRA=https://maps.example.com
+        *os.getenv("CSP_CONNECT_EXTRA", "").split(),
+    ],
+    "frame-src": ["https://accounts.google.com/gsi/", "https://*.razorpay.com"],
+    "form-action": [CSP.SELF, "https://*.razorpay.com"],
+    "frame-ancestors": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "object-src": [CSP.NONE],
+}
+
 # CORS Configuration: any origin in development, only listed origins otherwise.
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
@@ -207,14 +242,30 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ),
+    # Generous, because a whole college or office can share one IP address. Counted per server
+    # process. Off in tests, which send far more requests than people do.
+    "DEFAULT_THROTTLE_RATES": {
+        scope: None if TESTING else rate
+        for scope, rate in {
+            "anon": "300/min", "user": "600/min", "sign_in": "30/min", "register": "10/min",
+            "handover_code": "30/hour", "location": "60/min",
+        }.items()
+    },
+    # How many proxies in front of the server add to X-Forwarded-For. Wrong values let someone fake
+    # their IP address (too high) or put all visitors under one limit (too low).
+    "NUM_PROXIES": int(os.getenv("TRUSTED_PROXY_COUNT", "0" if DEBUG else "1")),
 }
 
 # Simple JWT Settings
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_EXPIRATION_MINUTES", 60))),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_EXPIRATION_MINUTES", 15))),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("JWT_REFRESH_EXPIRATION_DAYS", 7))),
-    "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": False,
+    # Changing the password signs out every other session
+    "CHECK_REVOKE_TOKEN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
@@ -300,6 +351,8 @@ if not (DEBUG or TESTING):
             "coupons from being double-booked. Set DATABASE_URL (PostgreSQL or MySQL). To run a small demo on "
             "SQLite anyway, set ALLOW_SQLITE_IN_PRODUCTION=True."
         )
+    if USE_MYSQL and not DATABASE_URL and DATABASES["default"]["PASSWORD"] in ("", "root"):
+        problems.append("DB_PASSWORD is empty or 'root'. Give the database user a strong password.")
     if problems:
         raise ImproperlyConfigured("Unsafe production settings:\n- " + "\n- ".join(problems))
 

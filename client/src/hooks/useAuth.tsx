@@ -1,13 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { User, Role } from "../types";
-import { api, clearSession, isSignedOutError, readUser, saveSession } from "../services/api";
+import { api, clearSession, endServerSession, hasSession, isSignedOutError, readUser, replaceToken, saveSession } from "../services/api";
 import { disablePush } from "../utils/push";
 
 type SignInResponse = {
   message: string;
   token: string;
   access?: string;
-  refresh?: string;
   user: User;
 };
 
@@ -65,7 +64,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
   useEffect(() => {
     const boot = async () => {
       try {
-        if (localStorage.getItem("doorstep_token")) {
+        if (hasSession()) {
           const me = await api<User>("/api/auth/me/");
           const normalized: User = {
             ...me,
@@ -92,7 +91,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
   // Stores the tokens from any sign-in response and returns the signed-in user
   function finishSignIn(res: SignInResponse, name?: string): User {
     const accessToken = res.access || res.token;
-    saveSession(accessToken, res.user, res.refresh);
+    saveSession(accessToken, res.user);
     const normalizedUser: User = {
       ...res.user,
       role: res.user.role.toLowerCase() as Role,
@@ -114,7 +113,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
           body: JSON.stringify({ identifier, role: role.toUpperCase(), name }),
         });
         const accessToken = res.access || res.token;
-        saveSession(accessToken, res.user, res.refresh);
+        saveSession(accessToken, res.user);
         const normalizedUser: User = {
           ...res.user,
           role: (res.user.role.toLowerCase() as Role),
@@ -145,10 +144,11 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
         return finishSignIn(res);
       },
       async changePassword(currentPassword, newPassword) {
-        const res = await api<{ user: User }>("/api/auth/change-password/", {
+        const res = await api<SignInResponse>("/api/auth/change-password/", {
           method: "POST",
           body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
         });
+        replaceToken(res.access || res.token);
         if (user) setUser({ ...user, has_password: res.user.has_password });
       },
       logout() {
@@ -156,6 +156,7 @@ export function AuthProvider({ children }: Readonly<{ children: ReactNode }>) {
         // Not awaited: it reads the token before the session is cleared below.
         void disablePush().catch(() => undefined);
         clearSession();
+        void endServerSession();
         setUser(null);
       },
       async refresh() {

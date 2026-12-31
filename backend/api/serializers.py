@@ -15,6 +15,7 @@ from .models import (
     ServiceType,
     ServiceCenter,
     ServiceBooking,
+    BookingStatus,
     DriverLocation,
     ServiceInspection,
     RepairEvidence,
@@ -28,6 +29,7 @@ from .models import (
     Notification,
     ServiceReview,
 )
+from .ml_cost_model import SYNTHETIC_MARKER
 from .otp_service import normalize_phone_number
 
 
@@ -48,6 +50,14 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_avatar_url(self, obj):
         return f"/api/avatars/{obj.avatar_token}.jpg" if obj.avatar_token else None
+
+
+class StaffContactSerializer(UserSerializer):
+    """What a customer sees of their driver or mechanic: no email, username or account details."""
+
+    class Meta:
+        model = User
+        fields = ["id", "name", "phone", "role", "avatar_url"]
 
 
 class PasswordRegisterSerializer(serializers.Serializer):
@@ -203,6 +213,9 @@ class VehicleSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["customer", "created_at", "updated_at"]
 
+    def validate_image(self, upload):
+        return checked_photo(upload) if upload else upload
+
     def validate_registration_number(self, value):
         val = value.strip().upper()
         if not val:
@@ -283,8 +296,8 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
     vehicle_details = VehicleSerializer(source="vehicle", read_only=True)
     service_type_details = ServiceTypeSerializer(source="service_type", read_only=True)
     service_center_details = ServiceCenterSerializer(source="service_center", read_only=True)
-    assigned_driver_details = UserSerializer(source="assigned_driver", read_only=True)
-    assigned_mechanic_details = UserSerializer(source="assigned_mechanic", read_only=True)
+    assigned_driver_details = StaffContactSerializer(source="assigned_driver", read_only=True)
+    assigned_mechanic_details = StaffContactSerializer(source="assigned_mechanic", read_only=True)
     has_review = serializers.SerializerMethodField()
 
     def get_has_review(self, obj):
@@ -367,6 +380,12 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Selected vehicle does not belong to you.")
         return value
 
+    def validate_customer_notes(self, value):
+        # This marker hides generated demo bookings from staff; a customer must not be able to use it
+        if value and value.lstrip().startswith(SYNTHETIC_MARKER):
+            raise serializers.ValidationError("Please reword your notes.")
+        return value
+
     def validate_pickup_latitude(self, value):
         if value is not None:
             if value < -90.0 or value > 90.0:
@@ -378,6 +397,24 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             if value < -180.0 or value > 180.0:
                 raise serializers.ValidationError("Longitude must be between -180.0 and 180.0 degrees.")
         return value
+
+
+class StaffBookingSerializer(ServiceBookingSerializer):
+    """
+    A booking as its driver or mechanic sees it. Mechanics work on the car and don't need the
+    customer's address or number; drivers need them only until the car is handed back.
+    """
+
+    CONTACT_FIELDS = ("customer_phone", "contact_phone", "pickup_address", "pickup_latitude", "pickup_longitude")
+
+    def to_representation(self, booking):
+        data = super().to_representation(booking)
+        data.pop("customer_email", None)
+        if data.get("vehicle_details"):
+            data["vehicle_details"].pop("customer_email", None)
+        if self.context.get("staff_role") != UserRole.DRIVER or booking.status == BookingStatus.COMPLETED:
+            data.update(dict.fromkeys(self.CONTACT_FIELDS))
+        return data
 
 
 class DriverLocationSerializer(serializers.ModelSerializer):
@@ -483,13 +520,26 @@ class RepairEvidenceSerializer(serializers.ModelSerializer):
             # Never keep the uploaded name: a fixed extension stops e.g. "x.html" being served as a page.
             upload.name = f"{uuid.uuid4().hex}{EVIDENCE_EXTENSIONS[content_type]}"
             attrs["media_type"] = EVIDENCE_CONTENT_TYPES[content_type]
-        elif not url.startswith(("https://", "http://")):
-            raise serializers.ValidationError({"file_url": "Enter a full http(s) link to the media."})
+        elif not url.startswith("https://"):
+            raise serializers.ValidationError({"file_url": "Enter a full https link to the media."})
         return attrs
 
 
 MAX_CONDITION_PHOTO_BYTES = 10 * 1024 * 1024
 PHOTO_CONTENT_TYPES = {k for k, v in EVIDENCE_CONTENT_TYPES.items() if v == "PHOTO"}
+
+
+def checked_photo(upload):
+    """A real JPEG, PNG or WebP photo of a sensible size, renamed so its address can't be guessed."""
+    content_type = getattr(upload, "content_type", "") or ""
+    if content_type not in PHOTO_CONTENT_TYPES:
+        raise serializers.ValidationError("Upload a JPEG, PNG or WebP photo.")
+    if upload.size > MAX_CONDITION_PHOTO_BYTES:
+        raise serializers.ValidationError("Photo is too large (max 10 MB).")
+    if not _evidence_content_matches(upload, content_type):
+        raise serializers.ValidationError("The file content does not match its type.")
+    upload.name = f"{uuid.uuid4().hex}{EVIDENCE_EXTENSIONS[content_type]}"
+    return upload
 
 
 class VehicleConditionPhotoSerializer(serializers.ModelSerializer):
@@ -501,15 +551,7 @@ class VehicleConditionPhotoSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "booking", "uploaded_by", "stage", "created_at"]
 
     def validate_file(self, upload):
-        content_type = getattr(upload, "content_type", "") or ""
-        if content_type not in PHOTO_CONTENT_TYPES:
-            raise serializers.ValidationError("Upload a JPEG, PNG or WebP photo.")
-        if upload.size > MAX_CONDITION_PHOTO_BYTES:
-            raise serializers.ValidationError("Photo is too large (max 10 MB).")
-        if not _evidence_content_matches(upload, content_type):
-            raise serializers.ValidationError("The file content does not match its type.")
-        upload.name = f"{uuid.uuid4().hex}{EVIDENCE_EXTENSIONS[content_type]}"
-        return upload
+        return checked_photo(upload)
 
 
 class RepairRequestSerializer(serializers.ModelSerializer):
@@ -532,7 +574,10 @@ class RepairRequestSerializer(serializers.ModelSerializer):
             "responded_at",
             "created_at",
         ]
-        read_only_fields = ["id", "mechanic", "status", "responded_at", "created_at"]
+        # customer_response is the customer's own answer: the mechanic must not be able to write it
+        read_only_fields = ["id", "mechanic", "status", "customer_response", "responded_at", "created_at"]
+        # A negative cost would lower the customer's bill
+        extra_kwargs = {"additional_cost": {"min_value": 0}, "estimated_cost": {"min_value": 0}}
 
 
 class RepairCostEstimateInputSerializer(serializers.Serializer):
@@ -693,6 +738,14 @@ class ServiceReviewSerializer(serializers.ModelSerializer):
         user = obj.customer
         first = (user.first_name or user.username or "Customer").split()[0]
         return f"{first} {user.last_name[:1]}.".strip() if user.last_name else first
+
+
+class PublicReviewSerializer(ServiceReviewSerializer):
+    """Reviews anyone can read: nothing that links them to a booking or a driver."""
+
+    class Meta:
+        model = ServiceReview
+        fields = ["id", "reviewer", "center_rating", "driver_rating", "comment", "created_at"]
 
 
 class NotificationSerializer(serializers.ModelSerializer):
