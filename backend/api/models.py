@@ -203,7 +203,7 @@ class Vehicle(models.Model):
 class ServiceType(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, default="")
-    base_price = models.DecimalField(max_digits=10, decimal_places=2)
+    base_price = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
     estimated_duration = models.CharField(max_length=50, default="2 hours")
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -989,9 +989,9 @@ class Coupon(models.Model):
         help_text="Percent (e.g. 10) or rupees (e.g. 200), depending on the type",
     )
     max_discount = models.DecimalField(
-        max_digits=10, decimal_places=2, null=True, blank=True, help_text="Cap in rupees for percent coupons (optional)"
+        max_digits=10, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)], help_text="Cap in rupees for percent coupons (optional)"
     )
-    min_order = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text="Smallest package price it works on")
+    min_order = models.DecimalField(max_digits=10, decimal_places=2, default=0, validators=[MinValueValidator(0)], help_text="Smallest package price it works on")
     valid_from = models.DateField(null=True, blank=True)
     valid_until = models.DateField(null=True, blank=True)
     usage_limit = models.PositiveIntegerField(null=True, blank=True, help_text="Total uses allowed (empty = unlimited)")

@@ -114,6 +114,11 @@ def _payer_reference(entity: dict) -> str:
     return str(entity.get("bank") or entity.get("wallet") or method or "")[:60]
 
 
+# A payment in one of these states is finished: a repeated or replayed message must not change it
+# (e.g. turn a refunded payment back into a successful or failed one)
+FINAL_STATUSES = (Payment.Status.SUCCESS, Payment.Status.REFUNDED)
+
+
 def record_payment(entity: dict) -> Optional[Payment]:
     """
     Stores a Razorpay payment (the `payment` object from their API or webhook) and marks the
@@ -123,7 +128,7 @@ def record_payment(entity: dict) -> Optional[Payment]:
     if not payment_id or not order_id:
         return None
     existing = Payment.objects.filter(transaction_id=payment_id).first()
-    if existing and existing.status == Payment.Status.SUCCESS:
+    if existing and existing.status in FINAL_STATUSES:
         return existing
     invoice_id = _invoice_id_for_order(order_id)
     if invoice_id is None:
@@ -139,6 +144,8 @@ def record_payment(entity: dict) -> Optional[Payment]:
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().get(pk=invoice_id)
         payment = Payment.objects.filter(transaction_id=payment_id).first() or Payment(transaction_id=payment_id)
+        if payment.pk and payment.status in FINAL_STATUSES:
+            return payment  # the webhook and the browser arrived together, and the other one was first
         payment.invoice = invoice
         payment.customer = invoice.customer
         payment.amount = paid

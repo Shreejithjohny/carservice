@@ -14,9 +14,11 @@ from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
 from api.models import (
-    BookingStatus, Invoice, PushSubscription, RepairRequest, ServiceBooking, ServiceCenter, ServiceReview, ServiceType,
+    BookingStatus, Invoice, Payment, PushSubscription, RepairRequest, ServiceBooking, ServiceCenter, ServiceReview, ServiceType,
     UserRole, Vehicle,
 )
+
+from api.razorpay_service import record_payment
 
 User = get_user_model()
 PASSWORD = "Garage#Blue77"
@@ -130,9 +132,8 @@ class AccessMatrixTests(SecurityTestCase):
         res = APIClient().post("/api/auth/register/", {
             "name": "Eve", "email": "eve@example.com", "password": PASSWORD, "role": "ADMIN", "is_staff": True, "is_superuser": True,
         }, format="json")
-        self.assertEqual(res.status_code, 201)
-        eve = User.objects.get(email="eve@example.com")
-        self.assertEqual((eve.role, eve.is_staff, eve.is_superuser), (UserRole.CUSTOMER, False, False))
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(User.objects.filter(email="eve@example.com").exists())
 
 
 class SessionTests(SecurityTestCase):
@@ -310,6 +311,43 @@ class InputTests(SecurityTestCase):
         ]:
             res = getattr(client, method)(url, body, format="json") if body else getattr(client, method)(url)
             self.assertLess(res.status_code, 500, url)
+
+
+class NumberLimitTests(SecurityTestCase):
+    def test_negative_and_absurd_numbers_are_refused(self):
+        mechanic, owner = self.as_user(self.mechanic), self.as_user(self.owner)
+        repair = {"booking": self.booking.pk, "issue_title": "x", "description": "x", "additional_cost": 100}
+        for field, value in (("additional_cost", -1), ("estimated_cost", -1), ("estimated_extra_hours", -1),
+                             ("additional_cost", 99999999), ("estimated_extra_hours", 999999), ("additional_cost", "NaN")):
+            res = mechanic.post("/api/repair-requests/", {**repair, field: value}, format="json")
+            self.assertEqual(res.status_code, 400, (field, value))
+        inspection = {"booking": self.booking.pk, "inspection_notes": "x", "estimated_additional_cost": -1}
+        self.assertEqual(mechanic.post("/api/inspections/", inspection, format="json").status_code, 400)
+        estimate = {"vehicle": self.vehicle.pk, "issue_description": "brakes squeal", "estimated_labor_hours": -5}
+        self.assertEqual(owner.post("/api/repair-cost/estimate/", estimate, format="json").status_code, 400)
+        for body in ({"year": -1}, {"year": 9999}, {"odometer_km": -1}, {"odometer_km": 10**9}, {"image_url": "javascript:alert(1)"}):
+            res = owner.patch(f"/api/vehicles/{self.vehicle.pk}/", body, format="json")
+            self.assertEqual(res.status_code, 400, body)
+
+
+class PaymentReplayTests(SecurityTestCase):
+    @override_settings(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="k", RAZORPAY_KEY_SECRET="s", RAZORPAY_WEBHOOK_SECRET="w")
+    def test_replayed_messages_cannot_undo_a_refund(self):
+        invoice = Invoice.objects.create(
+            booking=self.booking, customer=self.owner, vehicle=self.vehicle, grand_total=100, razorpay_order_id="order_1",
+        )
+        entity = {"id": "pay_1", "order_id": "order_1", "status": "captured", "amount": 10000, "currency": "INR", "method": "upi"}
+        record_payment(entity)
+        payment = Payment.objects.get(transaction_id="pay_1")
+        self.assertEqual(payment.status, "SUCCESS")
+        with mock.patch("api.razorpay_service._api", return_value={"id": "rfnd_1"}):
+            self.assertEqual(self.as_user(self.admin).post(
+                f"/api/payments/{payment.pk}/refund/", {"reason": "cancelled job"}, format="json").status_code, 200)
+        for replay in (entity, {**entity, "status": "refunded"}):
+            record_payment(replay)
+            payment.refresh_from_db()
+            invoice.refresh_from_db()
+            self.assertEqual((payment.status, invoice.payment_status), ("REFUNDED", "REFUNDED"))
 
 
 class HeaderTests(TestCase):

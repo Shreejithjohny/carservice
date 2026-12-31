@@ -3,6 +3,7 @@ import uuid
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Avg, Count
+from django.utils import timezone
 from rest_framework import serializers
 from .models import (
     UserRole,
@@ -65,6 +66,13 @@ class PasswordRegisterSerializer(serializers.Serializer):
     email = serializers.EmailField()
     phone = serializers.CharField(required=False, allow_blank=True)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def to_internal_value(self, data):
+        # Refuse the whole request rather than quietly ignoring e.g. "role": "ADMIN"
+        extra = sorted(set(data) - set(self.fields)) if hasattr(data, "keys") else []
+        if extra:
+            raise serializers.ValidationError({"error": [f"Unknown fields: {', '.join(extra)[:200]}."]})
+        return super().to_internal_value(data)
 
     def validate_email(self, value):
         value = value.strip().lower()
@@ -212,6 +220,21 @@ class VehicleSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["customer", "created_at", "updated_at"]
+
+    def validate_year(self, value):
+        if not 1950 <= value <= timezone.localdate().year + 1:
+            raise serializers.ValidationError("Enter the year the car was made.")
+        return value
+
+    def validate_odometer_km(self, value):
+        if value is not None and value > 2_000_000:
+            raise serializers.ValidationError("That odometer reading is out of range.")
+        return value
+
+    def validate_image_url(self, value):
+        if value and not value.startswith("https://"):
+            raise serializers.ValidationError("Enter a full https link.")
+        return value
 
     def validate_image(self, upload):
         return checked_photo(upload) if upload else upload
@@ -426,6 +449,10 @@ class DriverLocationSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "driver", "timestamp"]
 
 
+# Rupees. Far above any real repair; stops typing errors and totals too large to store
+MAX_REPAIR_COST = 1_000_000
+
+
 class ServiceInspectionSerializer(serializers.ModelSerializer):
     mechanic_name = serializers.CharField(source="mechanic.get_full_name", read_only=True)
 
@@ -444,6 +471,7 @@ class ServiceInspectionSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "mechanic", "created_at", "updated_at"]
+        extra_kwargs = {"estimated_additional_cost": {"min_value": 0, "max_value": MAX_REPAIR_COST}}
 
 
 MAX_EVIDENCE_BYTES = 25 * 1024 * 1024
@@ -577,7 +605,11 @@ class RepairRequestSerializer(serializers.ModelSerializer):
         # customer_response is the customer's own answer: the mechanic must not be able to write it
         read_only_fields = ["id", "mechanic", "status", "customer_response", "responded_at", "created_at"]
         # A negative cost would lower the customer's bill
-        extra_kwargs = {"additional_cost": {"min_value": 0}, "estimated_cost": {"min_value": 0}}
+        extra_kwargs = {
+            "additional_cost": {"min_value": 0, "max_value": MAX_REPAIR_COST},
+            "estimated_cost": {"min_value": 0, "max_value": MAX_REPAIR_COST},
+            "estimated_extra_hours": {"min_value": 0, "max_value": 200},
+        }
 
 
 class RepairCostEstimateInputSerializer(serializers.Serializer):
@@ -588,7 +620,7 @@ class RepairCostEstimateInputSerializer(serializers.Serializer):
         choices=["LOW", "MEDIUM", "HIGH", "CRITICAL"], default="MEDIUM"
     )
     estimated_labor_hours = serializers.DecimalField(
-        max_digits=5, decimal_places=1, required=False, default=1.5
+        max_digits=5, decimal_places=1, required=False, default=1.5, min_value=0, max_value=200
     )
 
 

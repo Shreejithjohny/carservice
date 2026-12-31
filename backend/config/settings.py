@@ -235,6 +235,17 @@ CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "")
 CORS_ALLOW_CREDENTIALS = True
 
 # REST Framework Settings
+# Request limits are counted in the cache. On a live server the count is kept in the database, so all
+# worker processes share it; in memory, each worker would allow the full limit by itself.
+if not DEBUG:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "doorstep_cache",  # created by migration 0028
+            "OPTIONS": {"MAX_ENTRIES": 20000},
+        }
+    }
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",

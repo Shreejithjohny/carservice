@@ -2,7 +2,7 @@ import secrets
 from datetime import date, timedelta
 from django.utils import timezone
 from django.db.models import Avg, F, Q
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -534,8 +534,12 @@ def register_with_password(request):
         role=UserRole.CUSTOMER,
     )
     user.set_password(data["password"])
-    user.save()
-    CustomerProfile.objects.create(user=user)
+    try:
+        with transaction.atomic():
+            user.save()
+            CustomerProfile.objects.create(user=user)
+    except IntegrityError:  # the same email or number was registered at this very moment
+        return Response({"error": "An account with these details already exists."}, status=status.HTTP_400_BAD_REQUEST)
     return auth_tokens_response(user, "Account created.", status.HTTP_201_CREATED)
 
 
@@ -1159,6 +1163,7 @@ def booking_list_create(request):
 
 @api_view(["GET", "PUT", "PATCH", "DELETE"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def booking_detail(request, pk):
     """
     GET /api/bookings/<id>/
@@ -1177,7 +1182,12 @@ def booking_detail(request, pk):
     if request.method == "GET":
         return Response(ServiceBookingSerializer(booking).data)
 
-    elif request.method in ["PUT", "PATCH"]:
+    # Locked, so this change and a simultaneous one (e.g. an admin confirming) can't overwrite each other
+    booking = ServiceBooking.objects.select_for_update().filter(pk=booking.pk).first()
+    if not booking:
+        return Response({"error": "Booking not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method in ["PUT", "PATCH"]:
         new_status = request.data.get("status")
 
         if not is_admin(request.user):
@@ -1206,6 +1216,8 @@ def booking_detail(request, pk):
                 slot = str(new_time) if new_time is not None else booking.preferred_time
                 if (day, slot) != (booking.preferred_date, booking.preferred_time):
                     try:
+                        # Same lock as a new booking takes, so two people can't both get the last place
+                        ServiceCenter.objects.select_for_update().filter(pk=booking.service_center_id).first()
                         validate_slot_choice(booking.service_center, day, slot, timezone.localdate())
                     except SlotError as exc:
                         return Response({"error": exc.message}, status=status.HTTP_400_BAD_REQUEST)
@@ -2163,12 +2175,13 @@ def customer_booking_tracking_detail(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def customer_approve_repair_request(request, pk):
     """
     POST /api/repair-requests/<id>/approve/
     Customer approves an additional repair request.
     """
-    repair_req = RepairRequest.objects.filter(pk=pk).first()
+    repair_req = RepairRequest.objects.select_for_update().filter(pk=pk).first()  # one answer only
     if not repair_req:
         return Response({"error": "Repair request not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2208,12 +2221,13 @@ def customer_approve_repair_request(request, pk):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def customer_reject_repair_request(request, pk):
     """
     POST /api/repair-requests/<id>/reject/
     Customer rejects an additional repair request.
     """
-    repair_req = RepairRequest.objects.filter(pk=pk).first()
+    repair_req = RepairRequest.objects.select_for_update().filter(pk=pk).first()  # one answer only
     if not repair_req:
         return Response({"error": "Repair request not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2576,12 +2590,16 @@ def booking_review(request, pk):
     if driver_rating is not None and not booking.assigned_driver_id:
         return Response({"error": "This booking had no driver to rate."}, status=status.HTTP_400_BAD_REQUEST)
 
-    review = serializer.save(
-        booking=booking,
-        customer=request.user,
-        service_center=booking.service_center,
-        driver=booking.assigned_driver if driver_rating is not None else None,
-    )
+    try:
+        with transaction.atomic():
+            review = serializer.save(
+                booking=booking,
+                customer=request.user,
+                service_center=booking.service_center,
+                driver=booking.assigned_driver if driver_rating is not None else None,
+            )
+    except IntegrityError:  # sent twice at the same moment; the database allows one per booking
+        return Response({"error": "You have already reviewed this service."}, status=status.HTTP_409_CONFLICT)
     center = booking.service_center
     if center:
         # Keep the stored rating equal to the real average, so nothing shows a made-up score.
