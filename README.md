@@ -4,7 +4,7 @@ A car-service platform where a driver collects the customer's car from their doo
 
 - **Backend:** Django + Django REST Framework, JWT auth (`backend/`)
 - **Frontend:** React 19 + Vite + Tailwind CSS (`client/`)
-- **Database:** SQLite by default, MySQL optional
+- **Database:** SQLite on your computer, PostgreSQL online (MySQL also works)
 
 ## Roles
 
@@ -235,7 +235,7 @@ With `OTP_BYPASS=True` (set in `.env.example`) each tab shows a "Try the demo �
 | Coupons | "Coupon code" on the booking form; create codes in the Django admin (`/django-admin/` → Coupons) | Percent or flat discounts with optional cap, minimum package price, dates, total uses and uses per customer. The discount is fixed at booking and comes off the package price before GST on the invoice. The demo seed adds `WELCOME10`. |
 | Reschedule | "Reschedule pickup" on the Track page | While a booking is Pending or Confirmed, the customer can move it to any slot with room. The customer, the admins and the assigned driver are notified. |
 | Browser alerts | Bell button in the header (needs `VAPID_*` keys) | Web Push: notifications arrive even when the site is closed. Works in Chrome, Edge, Firefox and Android; on iPhone only after "Add to Home Screen". Not available in private windows. |
-| Razorpay payments | "Pay" on an invoice with `PAYMENT_GATEWAY=razorpay` | Real payments by UPI, card, net banking or wallet in Razorpay's own window; card details never reach this server. Every payment is verified by signature and re-checked with Razorpay (order, amount, status), and a webhook covers customers who close the page. Refunds are made in the Razorpay dashboard. |
+| Razorpay payments | "Pay" on an invoice with `PAYMENT_GATEWAY=razorpay` | Real payments by UPI, card, net banking or wallet in Razorpay's own window; card details never reach this server. Every payment is verified by signature and re-checked with Razorpay (order, amount, status), and a webhook covers customers who close the page. Refunds are made by an admin in the app (see the next row). |
 | Refunds | Admin → Invoices → open a paid invoice → **Refund** | Refunds the whole payment (through Razorpay for a real payment; on record only for a test payment). A reason is required. The invoice becomes Refunded and cannot be paid again; the customer is notified. |
 | Policy pages | `/privacy`, `/terms`, `/refunds`, `/cookies`, `/contact`, linked from the footer of every page | Your business details come from the `BUSINESS_*` settings. The text is a starting point, not legal advice: read and adjust it. |
 | Consent | Banner on the first visit; changed later on `/cookies` or the Account page | Maps and Google sign-in load only after the visitor agrees. The site has no trackers. List of outside services: `docs/THIRD_PARTIES.md`. |
@@ -290,7 +290,7 @@ The frontend's `predev`/`prebuild` scripts copy the OCR engine and English langu
 
 An invoice is created automatically when a booking is **Completed** (an admin can also regenerate it via `POST /api/bookings/<id>/generate-invoice/`). Invoices cannot be created before completion, and a paid invoice can no longer be changed.
 
-Customers pay invoices from the Invoices page with UPI or card. Only a **mock gateway** exists today (`PAYMENT_GATEWAY=mock`, on by default in development): it records the payment and marks the invoice paid without charging anything, and the payment screen says so. Use `failure@mock` or card `4000 0000 0000 0002` to simulate a declined payment. Card numbers are validated (Luhn check) but only the last 4 digits are stored. A real gateway such as Razorpay plugs in at `backend/api/payment_service.py`.
+Customers pay invoices from the Invoices page with UPI or card. There are two gateways. **Razorpay** (`PAYMENT_GATEWAY=razorpay` plus its keys) takes real payments; the code is in `backend/api/razorpay_service.py`. The **mock gateway** (`PAYMENT_GATEWAY=mock`, on by default in development) is for tests and demos: it records the payment and marks the invoice paid without charging anything, and the payment screen says so. Use `failure@mock` or card `4000 0000 0000 0002` to simulate a declined payment. With the mock gateway, card numbers are validated (Luhn check) but only the last 4 digits are stored.
 
 ## Pickup location (Book page)
 
