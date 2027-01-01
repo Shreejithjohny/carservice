@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn, stubMapStyle } from "./helpers";
+import { fillAddress, signIn, stubMapStyle } from "./helpers";
 
 // The customer confirms their number, uses a coupon, then moves the pickup to another slot.
 test.describe.configure({ mode: "serial" });
@@ -14,6 +14,7 @@ test.beforeEach(async ({ page }) => {
 test("booking asks for the driver's contact number and takes a coupon", async ({ page }) => {
   await signIn(page, "customer");
   await page.goto("/app/book");
+  await fillAddress(page);
 
   // The number from the profile is filled in for the customer to check; an unusable one is refused
   const phone = page.getByLabel("Mobile number for the driver");

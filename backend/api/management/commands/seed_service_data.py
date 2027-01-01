@@ -1,10 +1,11 @@
 from django.core.management.base import BaseCommand
-from api.models import ServiceType, ServiceCenter
+from api.models import ServiceCenter, ServicePrice, ServiceType
+from api.pricing import load_starting_prices
 
 INITIAL_SERVICES = [
     {
         "name": "General Service",
-        "description": "Comprehensive multi-point vehicle inspection, fluid top-ups, air filter cleaning, and safety checks.",
+        "description": "Engine oil and oil filter change (not for electric cars), air filter cleaning, fluid top-ups, and a multi-point safety inspection.",
         "base_price": 2999.00,
         "estimated_duration": "4 hours",
     },
@@ -34,7 +35,7 @@ INITIAL_SERVICES = [
     },
     {
         "name": "Battery Service",
-        "description": "Battery health testing, terminal cleaning, voltage test, and doorstep replacement.",
+        "description": "A new 12V battery fitted at your doorstep, with terminal cleaning and a charging test.",
         "base_price": 2499.00,
         "estimated_duration": "1 hour",
     },
@@ -52,6 +53,8 @@ INITIAL_SERVICES = [
     },
 ]
 
+NOT_FOR_ELECTRIC = ("Oil Change", "Engine Service")
+
 INITIAL_CENTERS = [
     {
         "name": "DoorStep Central Workshop",
@@ -60,7 +63,6 @@ INITIAL_CENTERS = [
         "email": "central@smartdoorstep.com",
         "latitude": 12.9784,
         "longitude": 77.6408,
-        "rating": 4.9,
     },
     {
         "name": "DoorStep North Hub",
@@ -69,7 +71,6 @@ INITIAL_CENTERS = [
         "email": "north@smartdoorstep.com",
         "latitude": 13.1007,
         "longitude": 77.5963,
-        "rating": 4.8,
     },
     {
         "name": "DoorStep South Hub",
@@ -78,7 +79,6 @@ INITIAL_CENTERS = [
         "email": "south@smartdoorstep.com",
         "latitude": 12.9352,
         "longitude": 77.6245,
-        "rating": 4.85,
     },
 ]
 
@@ -97,6 +97,7 @@ class Command(BaseCommand):
                     "description": s["description"],
                     "base_price": s["base_price"],
                     "estimated_duration": s["estimated_duration"],
+                    "for_electric": s["name"] not in NOT_FOR_ELECTRIC,
                     "active": True,
                 },
             )
@@ -113,7 +114,6 @@ class Command(BaseCommand):
                     "email": c["email"],
                     "latitude": c["latitude"],
                     "longitude": c["longitude"],
-                    "rating": c["rating"],
                     "is_active": True,
                     "active": True,
                 },
@@ -121,10 +121,14 @@ class Command(BaseCommand):
             if created:
                 centers_created += 1
 
+        # Run after seed_vehicle_catalog: prices belong to the car models it creates
+        prices_created = load_starting_prices()
+
         self.stdout.write(
             self.style.SUCCESS(
                 f"Successfully seeded service data!\n"
                 f"ServiceTypes total: {ServiceType.objects.count()} (new: {services_created})\n"
+                f"Prices per car model total: {ServicePrice.objects.count()} (new: {prices_created})\n"
                 f"ServiceCenters total: {ServiceCenter.objects.count()} (new: {centers_created})"
             )
         )

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useConsent } from "../../consent";
+import { MapConsent } from "./MapConsent";
 import { AttributionControl, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, Popup, type GeoJSONSource } from "maplibre-gl";
 import { Car, Crosshair, House, Wrench } from "lucide-react";
 import { BRAND } from "../../utils/theme";
@@ -136,6 +138,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
   const car = useRef<Car | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
+  const allowed = useConsent().maps;
   const [follow, setFollow] = useState(true);
   const [recenterCount, setRecenterCount] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -163,7 +166,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
 
   // Create the map once there is something to show
   useEffect(() => {
-    if (!hasPoints || !containerRef.current) return;
+    if (!hasPoints || !allowed || !containerRef.current) return;
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({ container: containerRef.current, style: MAP_STYLE_URL, center: points[0], zoom: 13, attributionControl: false });
@@ -202,7 +205,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
       setLoaded(false);
     };
     // Created once; data changes are applied in the effects below
-  }, [hasPoints]);
+  }, [hasPoints, allowed]);
 
   // Home and workshop pins
   useEffect(() => {
@@ -211,7 +214,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
     const m = markers.current;
     placeMarker(map, m, "pickup", pickupLL, "Pickup location", () => new Marker({ element: markerElement(HOME_PIN_SVG), anchor: "bottom" }), 44);
     placeMarker(map, m, "hub", hubLL, hubName, () => new Marker({ element: markerElement(HUB_PIN_SVG), anchor: "bottom" }), 44);
-  }, [pickupLL?.[0], pickupLL?.[1], hubLL?.[0], hubLL?.[1], hubName]);
+  }, [pickupLL?.[0], pickupLL?.[1], hubLL?.[0], hubLL?.[1], hubName, allowed]);
 
   // The driver's car: glides from where it is shown to each new GPS position, turned the way it drives
   useEffect(() => {
@@ -230,7 +233,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
     const previous = trail.length > 1 ? trail[trail.length - 2] : c.shown;
     if (metersBetween(previous, driver) > 3) c.marker.setRotation(bearing(previous, driver));
     glideCar(c, driver);
-  }, [driver?.[0], driver?.[1], hasPoints]);
+  }, [driver?.[0], driver?.[1], hasPoints, allowed]);
 
   useEffect(() => {
     car.current?.marker.getPopup()?.setText(lastUpdate ? `Driver · updated ${timeAgo(lastUpdate, now)}` : "Driver");
@@ -252,7 +255,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
     const map = mapRef.current;
     if (!map || !follow) return;
     fitTo(map, driver && target ? [driver, target] : points);
-  }, [viewKey, follow, recenterCount]);
+  }, [viewKey, follow, recenterCount, allowed]);
 
   if (!hasPoints) {
     return (
@@ -266,18 +269,20 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
     <div>
       {/* Map and everything drawn over it; the legend sits below */}
       <div className="relative isolate overflow-hidden rounded-[1.35rem]">
-        {mapFailed ? (
+        {!allowed ? (
+          <MapConsent className="h-[370px]" />
+        ) : mapFailed ? (
           <div className="flex h-[370px] items-center justify-center bg-zinc-100 p-6 text-center text-sm text-zinc-500 dark:bg-zinc-800/60">
             This browser can't show the map (WebGL is off). The status above still updates live.
           </div>
         ) : (
-          <div ref={containerRef} className="h-[370px] w-full" aria-label="Live service route map" />
+          <div ref={containerRef} className="h-[370px] w-full" role="region" aria-label="Live service route map" />
         )}
 
         <GpsBadge lastUpdate={lastUpdate} now={now} />
         {eta && <EtaCard eta={eta} title={heading === "hub" ? `Reaching ${hubName} in` : "Driver arriving in"} />}
 
-        <button
+        {allowed && !mapFailed && <button
           type="button"
           onClick={() => {
             setFollow(true);
@@ -291,7 +296,7 @@ export default function TrackingMap({ pickup, hub, hubName, route, heading = nul
         >
           <Crosshair size={17} />
           {!follow && <span>Re-centre</span>}
-        </button>
+        </button>}
       </div>
 
       <div className="flex flex-wrap gap-3 px-1 pt-2 text-[11px] font-semibold text-zinc-500">

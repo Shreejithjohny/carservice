@@ -4,6 +4,7 @@ import type { ServiceCenter } from "../types";
 import { BRAND } from "../utils/theme";
 import { drivingMinutes, haversineKm } from "../utils/geo";
 import { OsmLocationPicker } from "./OsmLocationPicker";
+import { useConsent } from "../consent";
 
 // Default location: Bengaluru city center
 const DEFAULT_LAT = 12.9716;
@@ -15,7 +16,7 @@ interface LocationPickerProps {
   longitude: number | null;
   selectedCenter: ServiceCenter | null;
   serviceCenters: ServiceCenter[];
-  onChange: (data: { address: string; latitude: number; longitude: number }) => void;
+  onChange: (data: { address: string; latitude: number | null; longitude: number | null }) => void;
 }
 
 export function GoogleLocationPicker({
@@ -28,6 +29,7 @@ export function GoogleLocationPicker({
 }: LocationPickerProps) {
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "").trim();
 
+  const allowed = useConsent().maps;
   const [mapLoaded, setMapLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState(address);
@@ -112,7 +114,7 @@ export function GoogleLocationPicker({
 
   // Load Google Maps Script
   useEffect(() => {
-    if (!apiKey) return;
+    if (!apiKey || !allowed) return;
 
     (window as any).gm_authFailure = () => {
       setLoadError("Google Maps authentication failed. Please verify your VITE_GOOGLE_MAPS_API_KEY.");
@@ -138,7 +140,7 @@ export function GoogleLocationPicker({
     } else {
       script.addEventListener("load", () => setMapLoaded(true));
     }
-  }, [apiKey]);
+  }, [apiKey, allowed]);
 
   // Initialize Google Map instance
   useEffect(() => {
@@ -257,8 +259,9 @@ export function GoogleLocationPicker({
     });
   }, [serviceCenters, selectedCenter, mapLoaded]);
 
-  // Without a Google key (or if Google fails to load), use the free OpenStreetMap picker instead
-  if (!apiKey || loadError) {
+  // Without a Google key (or if Google fails to load), use the free OpenStreetMap picker instead. Until
+  // the visitor allows maps it shows the search and the address field without a map.
+  if (!apiKey || loadError || !allowed) {
     return (
       <OsmLocationPicker
         address={address}
@@ -279,6 +282,7 @@ export function GoogleLocationPicker({
         <input
           ref={searchInputRef}
           type="text"
+          aria-label="Search for a pickup address"
           className="w-full rounded-2xl border border-zinc-200 bg-white px-4 py-2.5 pl-10 pr-10 text-sm shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
           placeholder="Search for pickup address, locality or landmark..."
           value={searchInput}

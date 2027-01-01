@@ -1,20 +1,23 @@
 import { useState } from "react";
 import { useApi } from "../hooks/useApi";
+import { amount } from "../utils/format";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
+import { SubmitButton } from "../components/ui/SubmitButton";
 import { Skeleton, Empty } from "../components/States";
 import { ShieldAlert, Camera, Sparkles } from "lucide-react";
 import { AICostEstimatorModal } from "../components/AICostEstimatorModal";
 import type { Booking } from "../types";
 
+// The stages in which the server accepts an answer (WORKSHOP_STATUSES in the backend)
+const AT_WORKSHOP = new Set<string>(["Vehicle Picked Up", "In Service", "Inspection", "Repair Approval Required"]);
+
 export function RepairApproval() {
   const { data: bookings, loading, reload } = useApi<Booking[]>("/api/bookings/");
   const { push } = useToast();
 
-  // Filter bookings that have active tracking data or repair requests
-  const activeBookings = (bookings || []).filter(
-    (b) => b.status === "Repair Approval Required" || b.status === "In Service"
-  );
+  // Every stage at the workshop: a request must stay visible when the mechanic moves the job to another one
+  const activeBookings = (bookings || []).filter((b) => AT_WORKSHOP.has(b.status));
 
   if (loading) return <Skeleton className="h-96" />;
 
@@ -28,7 +31,7 @@ export function RepairApproval() {
       </div>
 
       {!activeBookings.length ? (
-        <Empty title="No pending repair approvals" hint="All your vehicle services are currently running smoothly without additional repair requests." />
+        <Empty title="No pending repair approvals" hint="If the mechanic finds extra work, it appears here with its full price. Nothing is done before you approve it." />
       ) : (
         <div className="space-y-6">
           {activeBookings.map((b) => (
@@ -106,7 +109,7 @@ function BookingApprovalCard({ booking, onReload, push }: { booking: Booking; on
             {evidenceItems.map((item: any) => (
               <div key={item.id} className="rounded-2xl overflow-hidden border border-zinc-200/80 bg-black dark:border-zinc-800">
                 {item.media_type === "VIDEO" ? (
-                  <video src={item.file_url || item.file} controls className="w-full aspect-video object-cover" />
+                  <video aria-label={item.issue_title} src={item.file_url || item.file} controls className="w-full aspect-video object-cover" />
                 ) : (
                   <img src={item.file_url || item.file} alt={item.issue_title} className="w-full aspect-video object-cover" />
                 )}
@@ -135,15 +138,20 @@ function BookingApprovalCard({ booking, onReload, push }: { booking: Booking; on
                   <h5 className="font-extrabold text-base">{req.issue_title}</h5>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">{req.description}</p>
                 </div>
-                <div className="text-right shrink-0">
-                  <span className="text-xs text-zinc-400 font-bold block uppercase">Additional Cost</span>
-                  <span className="text-lg font-black text-brand-fg">
-                    ₹{Number(req.estimated_cost || req.additional_cost || 0).toLocaleString("en-IN")}
-                  </span>
-                </div>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-zinc-200/60 dark:border-zinc-800 text-xs">
+              {/* Everything that approving adds to the bill, not only the part */}
+              <dl className="space-y-1 rounded-xl bg-white p-3 text-xs dark:bg-zinc-950">
+                <BillLine label="Parts and repair" value={req.additional_cost || req.estimated_cost || 0} />
+                {Number(req.bill?.labor_cost) > 0 && <BillLine label={`Labour (${Number(req.estimated_extra_hours)} h)`} value={req.bill.labor_cost} />}
+                <BillLine label="GST" value={req.bill?.tax ?? 0} />
+                <div className="flex justify-between border-t border-zinc-200 pt-1 text-base font-black dark:border-zinc-800">
+                  <dt>Added to your bill</dt>
+                  <dd className="text-brand-fg">₹{amount(req.bill?.total_cost ?? 0)}</dd>
+                </div>
+              </dl>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-200/60 dark:border-zinc-800 text-xs">
                 <div className="flex items-center gap-3">
                   <span className="text-zinc-500">
                     Mechanic: <strong>{req.mechanic_name || "Assigned Mechanic"}</strong>
@@ -166,13 +174,9 @@ function BookingApprovalCard({ booking, onReload, push }: { booking: Booking; on
                     >
                       Reject
                     </button>
-                    <button
-                      disabled={processing}
-                      onClick={() => handleApprove(req.id)}
-                      className="rounded-xl bg-emerald-600 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
+                    <SubmitButton type="button" busy={processing} onClick={() => void handleApprove(req.id)} className="rounded-xl px-3.5 py-1.5 text-xs">
                       Approve Repair
-                    </button>
+                    </SubmitButton>
                   </div>
                 ) : (
                   <span className={`font-bold px-3 py-1 rounded-full ${req.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}`}>
@@ -192,6 +196,15 @@ function BookingApprovalCard({ booking, onReload, push }: { booking: Booking; on
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function BillLine({ label, value }: Readonly<{ label: string; value: number | string }>) {
+  return (
+    <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+      <dt>{label}</dt>
+      <dd>₹{amount(value)}</dd>
     </div>
   );
 }

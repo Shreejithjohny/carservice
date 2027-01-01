@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ACCOUNTS, PASSWORD, signIn, stubMapStyle } from "./helpers";
+import { ACCOUNTS, PASSWORD, newCustomer, signIn, signInAs, stubMapStyle } from "./helpers";
 
 // One story across three screens: the customer books, the admin confirms (and the app picks the
 // driver), then the customer tracks it. Later steps use the booking made in the first one; in serial
@@ -152,4 +152,33 @@ test("demo mode can simulate the drive along the road route", async ({ page, req
   expect(simulated.length).toBeGreaterThanOrEqual(3);
   expect(simulated[0].latitude).toBeCloseTo(12.9784, 3);
   expect(simulated[0].longitude).toBeCloseTo(77.6408, 3);
+});
+
+test("the same package costs more for a Mercedes than for a Swift", async ({ page, request }) => {
+  const { email, headers } = await newCustomer(request, "Two Cars");
+  const brands = await (await request.get("/api/car-brands/")).json();
+  const ids: Record<string, number> = {};
+  for (const [brandName, modelName] of [["Maruti Suzuki", "Swift"], ["Mercedes-Benz", "C-Class"]]) {
+    const brand = brands.find((b: { name: string }) => b.name === brandName);
+    const models = await (await request.get(`/api/car-brands/${brand.id}/models/`)).json();
+    const model = models.find((m: { name: string }) => m.name === modelName);
+    const registration_number = `KA05${modelName.slice(0, 1)}${String(Date.now()).slice(-4)}`;
+    const res = await request.post("/api/vehicles/", {
+      headers,
+      data: { car_brand: brand.id, car_model: model.id, brand: brandName, model: modelName, fuel_type: "Petrol", year: 2023, registration_number },
+    });
+    expect(res.status(), await res.text()).toBe(201);
+    ids[modelName] = (await res.json()).id;
+  }
+
+  await signInAs(page, email);
+  await page.goto("/app/book");
+  const car = page.getByLabel("Select Vehicle");
+  const packages = page.getByLabel("Select Service Package");
+  await car.selectOption(String(ids.Swift));
+  await expect(packages.getByRole("option", { name: /^General Service: ₹3,319/ })).toBeAttached();
+  await packages.selectOption({ label: await packages.getByRole("option", { name: /^General Service/ }).innerText() });
+  await car.selectOption(String(ids["C-Class"]));
+  await expect(packages.getByRole("option", { name: /^General Service: ₹17,291/ })).toBeAttached();
+  await expect(page.getByText("₹20,403.38")).toBeVisible(); // with 18% GST
 });

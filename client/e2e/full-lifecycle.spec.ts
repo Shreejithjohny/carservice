@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { ACCOUNTS, PASSWORD, signIn, stubMapStyle } from "./helpers";
+import { ACCOUNTS, PASSWORD, fillAddress, signIn, stubMapStyle } from "./helpers";
 
 // One booking through all four roles, from the customer's booking to a paid invoice and a review:
 // customer books -> admin confirms and assigns -> driver collects the car with the handover code ->
@@ -34,6 +34,7 @@ test("customer books, admin confirms and assigns the driver and mechanic", async
 
   await signIn(page, "customer");
   await page.goto("/app/book");
+  await fillAddress(page);
   await page.locator('button:has-text("places left")').nth(1).click();
   const [created] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("/api/bookings/") && r.request().method() === "POST"),
@@ -90,10 +91,16 @@ test("mechanic asks for an extra repair and the customer approves it", async ({ 
     data: { booking: Number(bookingId), issue_title: "Front brake pads", description: "Worn below 2 mm", additional_cost: 1800, estimated_extra_hours: 1 },
   });
   expect(repair.status()).toBe(201);
+  // Moving the job to another stage must not hide the request, and the car can't leave before the answer
+  const jobStatus = (status: string) => request.patch(`/api/mechanic/jobs/${bookingId}/status/`, { headers: headers.mechanic, data: { status } });
+  expect((await jobStatus("Inspection")).status()).toBe(200);
+  expect((await jobStatus("Ready for Delivery")).status()).toBe(409);
 
   await signIn(page, "customer");
   await page.goto("/app/approvals");
   await expect(page.getByText("Front brake pads").first()).toBeVisible();
+  // The full price is shown before approving: 1,800 parts + 400 labour + 18% GST
+  await expect(page.getByText("₹2,596").first()).toBeVisible();
   const [approved] = await Promise.all([
     page.waitForResponse((r) => /\/api\/repair-requests\/\d+\/approve\/$/.test(r.url())),
     page.getByRole("button", { name: "Approve Repair" }).first().click(),

@@ -6,20 +6,17 @@ import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
 import { useLanguage } from "../hooks/useLanguage";
 import { useAuth } from "../hooks/useAuth";
-import { Skeleton } from "../components/States";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { Empty, Skeleton } from "../components/States";
 import { GoogleLocationPicker } from "../components/GoogleLocationPicker";
+import { onceKeys } from "../services/once";
+import { amount } from "../utils/format";
+import { localDate } from "../utils/localDate";
 import type { Vehicle, ServiceType, ServiceCenter, Booking } from "../types";
 
-const defaultTomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-const DEFAULT_DATE = defaultTomorrow.toISOString().split("T")[0];
+const DEFAULT_DATE = localDate(1);
 
-const MAX_DATE = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
-
-/** 1,999 for whole rupees, 199.90 when there are paise. */
-function inr(value: number | string) {
-  const n = Number(value);
-  return n.toLocaleString("en-IN", Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
+const MAX_DATE = localDate(30);
 
 interface SlotInfo {
   time: string;
@@ -31,8 +28,8 @@ interface SlotInfo {
 }
 
 export function Book() {
+  const [once] = useState(onceKeys);
   const { data: vehicles, loading: loadingVehicles } = useApi<Vehicle[]>("/api/vehicles/");
-  const { data: serviceTypes, loading: loadingServices } = useApi<ServiceType[]>("/api/service-types/");
   const { data: serviceCenters, loading: loadingCenters } = useApi<ServiceCenter[]>("/api/service-centers/");
 
   const [params] = useSearchParams();
@@ -42,16 +39,16 @@ export function Book() {
   const [selectedVehicleId, setSelectedVehicleId] = useState(params.get("vehicle") || "");
   const [selectedServiceTypeId, setSelectedServiceTypeId] = useState<number | string>("");
   const [selectedServiceCenterId, setSelectedServiceCenterId] = useState<number | string>("");
-  const [pickupAddress, setPickupAddress] = useState("100 Feet Road, Indiranagar, Bengaluru");
-  const [pickupLatitude, setPickupLatitude] = useState<number | null>(12.9784);
-  const [pickupLongitude, setPickupLongitude] = useState<number | null>(77.6408);
+  const [pickupAddress, setPickupAddress] = useState("");
+  const [pickupLatitude, setPickupLatitude] = useState<number | null>(null);
+  const [pickupLongitude, setPickupLongitude] = useState<number | null>(null);
   const [preferredDate, setPreferredDate] = useState(DEFAULT_DATE);
   const [preferredTime, setPreferredTime] = useState("");
   const [customerNotes, setCustomerNotes] = useState("");
   const { user, refresh } = useAuth();
   const [contactPhone, setContactPhone] = useState(user?.phone ?? "");
   const [couponInput, setCouponInput] = useState("");
-  const [coupon, setCoupon] = useState<{ code: string; discount: number; serviceTypeId: number | string } | null>(null);
+  const [coupon, setCoupon] = useState<{ code: string; discount: number; serviceTypeId: number | string; vehicleId: string } | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
@@ -61,6 +58,11 @@ export function Book() {
     if (selectedVehicleId) return selectedVehicleId;
     return vehicles?.[0]?.id || vehicles?.[0]?._id || "";
   }, [selectedVehicleId, vehicles]);
+
+  // Prices depend on the car, so the packages are asked for again when another car is chosen
+  const { data: serviceTypes, loading: loadingServices, error: servicesError } = useApi<ServiceType[]>(
+    effectiveVehicleId ? `/api/service-types/?vehicle=${effectiveVehicleId}` : null
+  );
 
   const effectiveServiceType = useMemo(() => {
     if (!serviceTypes?.length) return null;
@@ -89,10 +91,13 @@ export function Book() {
     return vehicles?.find((v) => String(v.id || v._id) === String(effectiveVehicleId));
   }, [effectiveVehicleId, vehicles]);
 
-  // A coupon was checked against one package; it only counts while that package is still selected
-  const appliedCoupon = coupon && effectiveServiceType && String(coupon.serviceTypeId) === String(effectiveServiceType.id) ? coupon : null;
-  const packagePrice = Number(effectiveServiceType?.base_price ?? 0);
+  // A coupon was checked against one package and car; it only counts while that package and car are still selected
+  const appliedCoupon = coupon && effectiveServiceType && coupon.vehicleId === String(effectiveVehicleId) && String(coupon.serviceTypeId) === String(effectiveServiceType.id) ? coupon : null;
+  const packagePrice = Number(effectiveServiceType?.price ?? 0);
   const finalPrice = Math.max(0, packagePrice - (appliedCoupon?.discount ?? 0));
+  const { data: health } = useApi<{ tax_rate?: string }>("/api/health-check/");
+  const taxRate = Number(health?.tax_rate ?? 0.18);
+  const tax = Math.round(finalPrice * taxRate * 100) / 100;
   const phoneDigits = contactPhone.replace(/\D/g, "");
 
   async function applyCoupon() {
@@ -101,9 +106,9 @@ export function Book() {
     try {
       const res = await api<{ code: string; discount: number | string }>("/api/coupons/check/", {
         method: "POST",
-        body: JSON.stringify({ code: couponInput.trim(), service_type: effectiveServiceType.id }),
+        body: JSON.stringify({ code: couponInput.trim(), service_type: effectiveServiceType.id, vehicle: effectiveVehicleId }),
       });
-      setCoupon({ code: res.code, discount: Number(res.discount), serviceTypeId: effectiveServiceType.id });
+      setCoupon({ code: res.code, discount: Number(res.discount), serviceTypeId: effectiveServiceType.id, vehicleId: String(effectiveVehicleId) });
       push({ title: t("book.couponApplied", { code: res.code }) });
     } catch (err) {
       setCoupon(null);
@@ -143,8 +148,10 @@ export function Book() {
 
       const res = await api<Booking>("/api/bookings/", {
         method: "POST",
+        headers: once.headers(JSON.stringify(payload)),
         body: JSON.stringify(payload),
       });
+      once.done();
 
       push({ title: t("book.success") });
       setConfirmedBooking(res);
@@ -159,15 +166,18 @@ export function Book() {
     }
   }
 
-  if (loadingVehicles || loadingServices || loadingCenters) {
+  if (loadingVehicles || (loadingServices && !serviceTypes) || loadingCenters) {
     return <Skeleton className="h-96" />;
   }
+
+  // Never show another car's prices when the ones for this car did not arrive
+  if (servicesError) return <Empty title={t("book.noPrices")} hint={servicesError} />;
 
   if (!vehicles?.length) {
     return (
       <div className="glass mx-auto max-w-xl rounded-3xl p-8 text-center space-y-4">
         <Car size={48} className="mx-auto text-zinc-400" />
-        <h2 className="text-xl font-bold">{t("book.noVehicles")}</h2>
+        <h1 className="text-xl font-bold">{t("book.noVehicles")}</h1>
         <p className="text-sm text-zinc-500">{t("book.noVehiclesHint")}</p>
         <Link to="/app/vehicles" className="inline-block rounded-2xl bg-brand px-6 py-3 font-semibold text-white">
           {t("book.addVehicle")}
@@ -181,8 +191,9 @@ export function Book() {
     return (
       <div className="glass mx-auto max-w-xl rounded-3xl p-8 space-y-6">
         <div className="text-center space-y-3">
-          <CheckCircle2 size={56} className="mx-auto text-emerald-500" />
-          <h2 className="text-2xl font-extrabold">{t("book.confirmed")}</h2>
+          <CheckCircle2 size={56} className="mx-auto text-emerald-500 dark:text-emerald-400" />
+          <h1 className="text-2xl font-extrabold">{t("book.confirmed")}</h1>
+          <p className="text-sm text-zinc-500">{t("book.pendingNote")}</p>
           <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{t("book.reference")}</p>
           <p className="text-xl font-black text-brand-fg bg-brand/10 py-2 px-4 rounded-2xl inline-block font-mono">
             {confirmedBooking.booking_reference || confirmedBooking.booking_id}
@@ -211,15 +222,19 @@ export function Book() {
             </span>
           </div>
           <div className="flex justify-between items-center pb-2 border-b border-zinc-100 dark:border-zinc-800">
-            <span className="text-zinc-500">{t("book.cost")}</span>
-            <span className="font-bold text-emerald-600">₹{Number(confirmedBooking.estimated_cost || 0).toLocaleString("en-IN")}</span>
+            <span className="text-zinc-500">{t("book.priceOfPackage")}</span>
+            <span className="font-bold text-emerald-600 dark:text-emerald-400">₹{amount(confirmedBooking.estimated_cost ?? 0)}</span>
           </div>
           {Number(confirmedBooking.coupon_discount) > 0 && (
             <div className="flex justify-between items-center pb-2 border-b border-zinc-100 dark:border-zinc-800">
               <span className="text-zinc-500">{t("book.coupon")} {confirmedBooking.coupon_code}</span>
-              <span className="font-bold text-emerald-600">−₹{inr(confirmedBooking.coupon_discount ?? 0)}</span>
+              <span className="font-bold text-emerald-600 dark:text-emerald-400">−₹{amount(confirmedBooking.coupon_discount ?? 0)}</span>
             </div>
           )}
+          <div className="flex justify-between items-center pb-2 border-b border-zinc-100 dark:border-zinc-800">
+            <span className="text-zinc-500">{t("book.totalWithGst")}</span>
+            <span className="font-bold text-emerald-600 dark:text-emerald-400">₹{amount(confirmedBooking.estimated_total ?? 0)}</span>
+          </div>
           <div className="flex justify-between items-center pb-2 border-b border-zinc-100 dark:border-zinc-800">
             <span className="text-zinc-500">{t("book.phone")}</span>
             <span className="font-mono text-xs font-semibold">{confirmedBooking.contact_phone}</span>
@@ -293,12 +308,12 @@ export function Book() {
         >
           {serviceTypes?.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name} — ₹{Number(s.base_price).toLocaleString("en-IN")} ({s.estimated_duration})
+              {s.name}: ₹{amount(s.price)} + GST ({s.estimated_duration})
             </option>
           ))}
         </select>
         {effectiveServiceType && (
-          <p className="mt-1 text-xs text-zinc-500 italic">{effectiveServiceType.description}</p>
+          <p className="mt-1 text-xs text-zinc-500 italic">{effectiveServiceType.description} {t("book.priceNote")}</p>
         )}
       </label>
 
@@ -314,7 +329,7 @@ export function Book() {
         >
           {serviceCenters?.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.name} ({c.review_count ? t("book.reviews", { rating: c.average_rating ?? "", n: c.review_count }) : t("book.newCenter")}) — {c.address}
+              {c.name} ({c.review_count ? t("book.reviews", { rating: c.average_rating ?? "", n: c.review_count }) : t("book.newCenter")}), {c.address}
             </option>
           ))}
         </select>
@@ -350,7 +365,7 @@ export function Book() {
             className="w-full rounded-2xl border border-zinc-200 px-4 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
             value={preferredDate}
             onChange={(e) => setPreferredDate(e.target.value)}
-            min={new Date().toISOString().split("T")[0]}
+            min={localDate()}
             max={MAX_DATE}
             required
           />
@@ -373,6 +388,7 @@ export function Book() {
                     key={s.time}
                     type="button"
                     disabled={s.is_full}
+                    aria-pressed={selected}
                     onClick={() => setPreferredTime(s.time)}
                     className={`rounded-2xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       selected
@@ -381,7 +397,7 @@ export function Book() {
                     }`}
                   >
                     <span className="block text-sm font-bold">{s.label}</span>
-                    <span className={`text-[11px] ${s.is_full ? "text-red-500" : s.available === 1 ? "text-amber-600" : "text-emerald-600"}`}>
+                    <span className={`text-[11px] ${s.is_full ? "text-red-600 dark:text-red-400" : s.available === 1 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                       {s.is_full ? t("book.full") : t("book.placesLeft", { n: s.available, cap: s.capacity })}
                     </span>
                   </button>
@@ -435,8 +451,8 @@ export function Book() {
           </button>
         </div>
         {appliedCoupon && (
-          <p className="mt-1 font-semibold text-emerald-600">
-            {t("book.couponOff", { code: appliedCoupon.code, amount: inr(appliedCoupon.discount) })}
+          <p className="mt-1 font-semibold text-emerald-600 dark:text-emerald-400">
+            {t("book.couponOff", { code: appliedCoupon.code, amount: amount(appliedCoupon.discount) })}
           </p>
         )}
       </div>
@@ -457,30 +473,32 @@ export function Book() {
 
       {/* Price Estimation Preview Card */}
       {effectiveServiceType && (
-        <div className="rounded-2xl bg-brand/10 border border-brand/20 p-4 flex items-center justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-zinc-500">{t("book.total")}</p>
-            <p className="text-2xl font-black text-brand-fg">
-              {appliedCoupon && (
-                <span className="mr-2 text-base font-semibold text-zinc-400 line-through">₹{inr(packagePrice)}</span>
-              )}
-              ₹{inr(finalPrice)}
-            </p>
-            <p className="text-xs text-zinc-500">{t("book.includes")}</p>
+        <section aria-label={t("book.total")} className="space-y-1.5 rounded-2xl border border-brand/20 bg-brand/10 p-4 text-sm">
+          <PriceLine label={t("book.priceOfPackage")} value={`₹${amount(packagePrice)}`} />
+          {appliedCoupon && <PriceLine label={`${t("book.discount")} ${appliedCoupon.code}`} value={`−₹${amount(appliedCoupon.discount)}`} />}
+          <PriceLine label={t("book.gst", { p: Math.round(taxRate * 100) })} value={`₹${amount(tax)}`} />
+          <div className="flex items-baseline justify-between gap-3 border-t border-brand/20 pt-2">
+            <span className="font-bold">{t("book.totalWithGst")}</span>
+            <span className="text-2xl font-black text-brand-fg">₹{amount(finalPrice + tax)}</span>
           </div>
-          <span className="rounded-xl bg-white dark:bg-zinc-900 px-3 py-1 text-xs font-semibold border border-zinc-200 dark:border-zinc-700">
-            {effectiveServiceType.estimated_duration}
-          </span>
-        </div>
+          <p className="text-xs text-zinc-600 dark:text-zinc-300">
+            {t("book.includes")} · {effectiveServiceType.estimated_duration}. {t("book.extrasNote")}
+          </p>
+        </section>
       )}
 
-      <button
-        disabled={submitting}
-        className="w-full rounded-2xl bg-brand py-3.5 font-bold text-white shadow-lg transition hover:bg-brand-hover disabled:opacity-50"
-        type="submit"
-      >
-        {submitting ? t("book.submitting") : t("book.submit")}
-      </button>
+      <SubmitButton disabled={loadingServices} busy={submitting} busyLabel={t("book.submitting")} className="w-full rounded-2xl py-3.5 text-base">
+        {t("book.submit")}
+      </SubmitButton>
     </form>
+  );
+}
+
+function PriceLine({ label, value }: Readonly<{ label: string; value: string }>) {
+  return (
+    <div className="flex justify-between gap-3">
+      <span className="text-zinc-600 dark:text-zinc-300">{label}</span>
+      <span className="font-semibold">{value}</span>
+    </div>
   );
 }

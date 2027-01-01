@@ -1,7 +1,11 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Plus, CheckCircle, XCircle, Search, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
+import { SearchBox } from "../components/ui/SearchBox";
+import { SubmitButton } from "../components/ui/SubmitButton";
+import { Switch } from "../components/ui/Switch";
+import { TapPill } from "../components/ui/TapPill";
 import { Skeleton } from "../components/States";
 import type { CarBrand, CarModel, CarVariant } from "../types";
 
@@ -62,7 +66,7 @@ export function AdminCatalog() {
       });
       push({ title: `Brand "${newBrandName}" created successfully` });
       setNewBrandName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add brand", tone: "err" });
     } finally {
@@ -85,7 +89,7 @@ export function AdminCatalog() {
       });
       push({ title: `Model "${newModelName}" added successfully` });
       setNewModelName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add model", tone: "err" });
     } finally {
@@ -109,7 +113,7 @@ export function AdminCatalog() {
       });
       push({ title: `Variant "${newVariantName}" added successfully` });
       setNewVariantName("");
-      loadAllData();
+      await loadAllData();
     } catch (err) {
       push({ title: err instanceof ApiError ? err.message : "Failed to add variant", tone: "err" });
     } finally {
@@ -124,7 +128,7 @@ export function AdminCatalog() {
         body: JSON.stringify({ is_active: !brand.is_active }),
       });
       push({ title: `Brand ${brand.name} ${!brand.is_active ? "activated" : "deactivated"}` });
-      loadAllData();
+      await loadAllData();
     } catch {
       push({ title: "Failed to update brand status", tone: "err" });
     }
@@ -162,52 +166,24 @@ export function AdminCatalog() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex gap-2 border-b border-zinc-200 dark:border-zinc-800">
-        <button
-          type="button"
-          onClick={() => setActiveTab("brands")}
-          className={`pb-3 px-4 text-sm font-bold transition border-b-2 ${
-            activeTab === "brands"
-              ? "border-brand text-brand-fg"
-              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-          }`}
-        >
-          Car Brands ({brands.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("models")}
-          className={`pb-3 px-4 text-sm font-bold transition border-b-2 ${
-            activeTab === "models"
-              ? "border-brand text-brand-fg"
-              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-          }`}
-        >
-          Car Models ({models.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("variants")}
-          className={`pb-3 px-4 text-sm font-bold transition border-b-2 ${
-            activeTab === "variants"
-              ? "border-brand text-brand-fg"
-              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-          }`}
-        >
-          Car Variants ({variants.length})
-        </button>
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+        {([["brands", "Car Brands", brands.length], ["models", "Car Models", models.length], ["variants", "Car Variants", variants.length]] as const).map(([tab, name, count]) => (
+          <button
+            key={tab}
+            type="button"
+            aria-pressed={activeTab === tab}
+            onClick={() => setActiveTab(tab)}
+            className={`relative isolate rounded-2xl px-4 py-2 text-sm font-bold ${
+              activeTab === tab ? "text-white" : "text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            }`}
+          >
+            {activeTab === tab && <TapPill group="catalog" />}
+            {name} ({count})
+          </button>
+        ))}
       </div>
 
-      {/* Search Input */}
-      <div className="flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
-        <Search size={16} className="text-zinc-400" />
-        <input
-          className="w-full bg-transparent text-sm outline-none"
-          placeholder={`Search ${activeTab}...`}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
+      <SearchBox label={`Search ${activeTab}`} placeholder={`Search ${activeTab}...`} value={search} onChange={setSearch} />
 
       {/* TAB 1: BRANDS */}
       {activeTab === "brands" && (
@@ -217,35 +193,25 @@ export function AdminCatalog() {
               required
               className="flex-1 rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               placeholder="New Brand Name (e.g. Genesis)"
+              aria-label="New brand name"
               value={newBrandName}
               onChange={(e) => setNewBrandName(e.target.value)}
             />
-            <button
-              disabled={busy}
-              type="submit"
-              className="flex items-center gap-1.5 rounded-2xl bg-brand px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-hover disabled:opacity-50"
-            >
+            <SubmitButton busy={busy} busyLabel="Adding..." className="rounded-2xl px-4 py-2 text-xs">
               <Plus size={16} /> Add Brand
-            </button>
+            </SubmitButton>
           </form>
 
-          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {filteredBrands.map((b) => (
               <div key={b.id} className="glass flex items-center justify-between rounded-2xl p-4">
                 <div>
                   <h3 className="font-bold">{b.name}</h3>
                   <p className="text-xs text-zinc-500">{b.models_count || 0} models</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => toggleBrandActive(b)}
-                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                    b.is_active ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"
-                  }`}
-                >
-                  {b.is_active ? <CheckCircle size={12} /> : <XCircle size={12} />}
-                  {b.is_active ? "Active" : "Inactive"}
-                </button>
+                <div className="w-28">
+                  <Switch checked={b.is_active} onChange={() => void toggleBrandActive(b)} label="Active" />
+                </div>
               </div>
             ))}
           </div>
@@ -259,6 +225,7 @@ export function AdminCatalog() {
             <select
               required
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Brand"
               value={newModelBrandId}
               onChange={(e) => setNewModelBrandId(e.target.value)}
             >
@@ -274,12 +241,14 @@ export function AdminCatalog() {
               required
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               placeholder="Model Name (e.g. Swift)"
+              aria-label="Model name"
               value={newModelName}
               onChange={(e) => setNewModelName(e.target.value)}
             />
 
             <select
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Body type"
               value={newModelBodyType}
               onChange={(e) => setNewModelBodyType(e.target.value)}
             >
@@ -290,13 +259,9 @@ export function AdminCatalog() {
               ))}
             </select>
 
-            <button
-              disabled={busy}
-              type="submit"
-              className="flex items-center justify-center gap-1.5 rounded-2xl bg-brand px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-hover disabled:opacity-50"
-            >
+            <SubmitButton busy={busy} busyLabel="Adding..." className="rounded-2xl px-4 py-2 text-xs">
               <Plus size={16} /> Add Model
-            </button>
+            </SubmitButton>
           </form>
 
           <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
@@ -307,7 +272,7 @@ export function AdminCatalog() {
                   <h3 className="font-bold">{m.name}</h3>
                   <p className="text-xs text-zinc-500">{m.body_type} · {m.variants_count || 0} variants</p>
                 </div>
-                <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600">
+                <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                   Active
                 </span>
               </div>
@@ -323,6 +288,7 @@ export function AdminCatalog() {
             <select
               required
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Model"
               value={newVariantModelId}
               onChange={(e) => setNewVariantModelId(e.target.value)}
             >
@@ -338,12 +304,14 @@ export function AdminCatalog() {
               required
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               placeholder="Variant Name (e.g. ZXi+)"
+              aria-label="Variant name"
               value={newVariantName}
               onChange={(e) => setNewVariantName(e.target.value)}
             />
 
             <select
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Fuel"
               value={newVariantFuel}
               onChange={(e) => setNewVariantFuel(e.target.value)}
             >
@@ -356,6 +324,7 @@ export function AdminCatalog() {
 
             <select
               className="rounded-2xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Transmission"
               value={newVariantTransmission}
               onChange={(e) => setNewVariantTransmission(e.target.value)}
             >
@@ -366,13 +335,9 @@ export function AdminCatalog() {
               ))}
             </select>
 
-            <button
-              disabled={busy}
-              type="submit"
-              className="flex items-center justify-center gap-1.5 rounded-2xl bg-brand px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-hover disabled:opacity-50"
-            >
+            <SubmitButton busy={busy} busyLabel="Adding..." className="rounded-2xl px-4 py-2 text-xs">
               <Plus size={16} /> Add Variant
-            </button>
+            </SubmitButton>
           </form>
 
           <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
@@ -385,7 +350,7 @@ export function AdminCatalog() {
                   <h3 className="font-bold">{v.name}</h3>
                   <p className="text-xs text-zinc-500">{v.fuel_type} · {v.transmission}</p>
                 </div>
-                <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600">
+                <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                   Active
                 </span>
               </div>

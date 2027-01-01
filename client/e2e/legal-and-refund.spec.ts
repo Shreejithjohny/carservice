@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { ACCOUNTS, PASSWORD, signIn } from "./helpers";
+import { ACCOUNTS, hold, PASSWORD, signIn } from "./helpers";
 
 test("the legal pages are public and linked from the landing and sign-in pages", async ({ page }) => {
   await page.goto("/");
   const footer = page.getByRole("contentinfo");
-  await expect(footer.getByRole("link")).toHaveText(["Privacy", "Terms", "Refunds & cancellation", "Contact"]);
+  await expect(footer.getByRole("link")).toHaveText(["Privacy", "Terms", "Refunds & cancellation", "Cookies", "Contact"]);
 
   await footer.getByRole("link", { name: "Privacy" }).click();
   await expect(page).toHaveURL(/\/privacy$/);
@@ -40,22 +40,23 @@ test("an admin refunds a payment from the invoice page and the customer is told"
 
   await signIn(page, "admin");
   await page.goto("/admin/invoices");
-  await page.getByText(invoice!.invoice_number, { exact: true }).first().click();
+  await page.getByRole("button", { name: `Open invoice ${invoice!.invoice_number}` }).click();
   const refundButton = page.getByRole("button", { name: /^Refund ₹/ });
   await expect(refundButton).toBeVisible();
 
   // Cancelling the question changes nothing
-  page.once("dialog", (dialog) => void dialog.dismiss());
   await refundButton.click();
+  const dialog = page.getByRole("dialog", { name: /^Refund ₹/ });
+  await expect(dialog).toContainText("cannot be undone");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(refundButton).toBeVisible();
 
-  page.once("dialog", (dialog) => {
-    expect(dialog.message()).toContain("cannot be undone");
-    void dialog.accept("Customer was charged for work not done");
-  });
+  await refundButton.click();
+  await dialog.getByLabel("Reason for the refund").fill("Customer was charged for work not done");
   const [response] = await Promise.all([
     page.waitForResponse((r) => /\/api\/payments\/\d+\/refund\/$/.test(r.url())),
-    refundButton.click(),
+    hold(page, dialog.getByRole("button", { name: "Hold to refund" })),
   ]);
   expect(response.status()).toBe(200);
   await expect(page.getByText("Refund issued. The customer has been notified.")).toBeVisible();

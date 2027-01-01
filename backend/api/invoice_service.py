@@ -1,6 +1,23 @@
+import logging
 from decimal import Decimal
+from django.db import transaction
 from django.utils import timezone
 from .models import BookingStatus, Invoice, InvoiceItem, ServiceBooking, RepairRequestStatus
+
+
+logger = logging.getLogger(__name__)
+
+
+GST_RATE = Decimal("0.18")
+LABOR_RATE_PER_HOUR = Decimal("400.00")
+
+
+def extra_repair_total(cost, hours) -> dict:
+    """What approving one extra repair adds to the bill, so the customer sees all of it before saying yes."""
+    cost = Decimal(str(cost or 0))
+    labor = Decimal(str(hours or 0)) * LABOR_RATE_PER_HOUR
+    tax = ((cost + labor) * GST_RATE).quantize(Decimal("0.01"))
+    return {"labor_cost": labor, "tax": tax, "total_cost": cost + labor + tax}
 
 
 class InvoiceError(Exception):
@@ -10,6 +27,7 @@ class InvoiceError(Exception):
         self.status_code = status_code
 
 
+@transaction.atomic
 def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     """
     Generates or recalculates an itemized server-side Invoice for a ServiceBooking.
@@ -18,12 +36,15 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     """
     if booking.status != BookingStatus.COMPLETED:
         raise InvoiceError("Invoices can only be generated once the service is completed.", 400)
-    existing = Invoice.objects.filter(booking=booking).first()
+    # Locked, so a payment arriving right now can't be mixed with a recalculated total
+    existing = Invoice.objects.select_for_update().filter(booking=booking).first()
     if existing and existing.payment_status == Invoice.PaymentStatus.PAID:
         raise InvoiceError("This invoice is already paid and can no longer be changed.", 409)
 
     # 1. Base service charge
-    if booking.service_type and hasattr(booking.service_type, "base_price"):
+    if booking.package_price is not None:
+        subtotal = Decimal(str(booking.package_price))
+    elif booking.service_type and hasattr(booking.service_type, "base_price"):
         subtotal = Decimal(str(booking.service_type.base_price))
     elif booking.estimated_cost and booking.estimated_cost > 0:
         subtotal = Decimal(str(booking.estimated_cost))
@@ -39,13 +60,13 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
 
     # 3. Labor total
     extra_labor_hours = sum((r.estimated_extra_hours for r in approved_repairs), 0)
-    labor_total = Decimal(str(extra_labor_hours)) * Decimal("400.00")
+    labor_total = Decimal(str(extra_labor_hours)) * LABOR_RATE_PER_HOUR
 
     # 4. Tax (18% GST) & Totals
     # The coupon discount was fixed at booking; it comes off the package price before GST
     discount = min(Decimal(str(booking.coupon_discount or "0")), subtotal).quantize(Decimal("0.01"))
     taxable_amount = subtotal + additional_repairs_total + labor_total - discount
-    tax = (taxable_amount * Decimal("0.18")).quantize(Decimal("0.01"))
+    tax = (taxable_amount * GST_RATE).quantize(Decimal("0.01"))
     grand_total = (taxable_amount + tax).quantize(Decimal("0.01"))
 
     # 5. Create or Update Invoice
@@ -122,7 +143,7 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
             description=f"Specialized Repair Labor ({extra_labor_hours} hrs)",
             item_type=InvoiceItem.ItemType.LABOR,
             quantity=extra_labor_hours,
-            unit_price=Decimal("400.00"),
+            unit_price=LABOR_RATE_PER_HOUR,
             total_price=labor_total,
         )
 
@@ -152,14 +173,15 @@ def generate_invoice_for_booking(booking: ServiceBooking) -> Invoice:
     try:
         from .notification_service import send_notification
         from .models import NotificationType
-        send_notification(
-            user=booking.customer,
-            booking=booking,
-            notification_type=NotificationType.INVOICE_GENERATED,
-            title=f"Invoice #{invoice.invoice_number} Generated",
-            message=f"Your service invoice of ₹{grand_total:.2f} has been generated for vehicle {booking.vehicle.registration_number}.",
-        )
+        with transaction.atomic():
+            send_notification(
+                user=booking.customer,
+                booking=booking,
+                notification_type=NotificationType.INVOICE_GENERATED,
+                title=f"Invoice #{invoice.invoice_number} Generated",
+                message=f"Your service invoice of ₹{grand_total:.2f} has been generated for vehicle {booking.vehicle.registration_number}.",
+            )
     except Exception:
-        pass
+        logger.exception("Could not notify about invoice %s", invoice.pk)
 
     return invoice

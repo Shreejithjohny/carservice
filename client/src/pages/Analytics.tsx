@@ -131,6 +131,7 @@ export function Analytics() {
         <div className="flex gap-2">
           {isAdmin && (
             <select
+              aria-label="Service center"
               className="rounded-xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               value={centerId}
               onChange={(e) => setCenterId(e.target.value)}
@@ -144,6 +145,7 @@ export function Analytics() {
             </select>
           )}
           <select
+            aria-label="Period"
             className="rounded-xl border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
             value={months}
             onChange={(e) => setMonths(Number(e.target.value))}
@@ -216,7 +218,7 @@ export function Analytics() {
                 <ul className="space-y-2 text-sm">
                   {data.ratings.recent.map((r, i) => (
                     <li key={i} className="rounded-xl bg-zinc-100/70 p-3 dark:bg-zinc-800/60">
-                      <span className="font-bold text-amber-600">{"★".repeat(r.rating)}</span> {r.comment}
+                      <span className="font-bold text-amber-600 dark:text-amber-400">{"★".repeat(r.rating)}</span> {r.comment}
                     </li>
                   ))}
                 </ul>

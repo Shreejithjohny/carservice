@@ -1,5 +1,4 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
 
 urlpatterns = [
@@ -12,8 +11,11 @@ urlpatterns = [
     path("auth/change-password/", views.change_password, name="change_password"),
     path("auth/avatar/", views.my_avatar, name="my_avatar"),
     path("avatars/<str:token>.jpg", views.avatar_image, name="avatar_image"),
-    path("auth/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("auth/refresh/", views.refresh_session, name="token_refresh"),
+    path("auth/logout/", views.logout, name="logout"),
     path("auth/me/", views.me, name="auth_me"),
+    path("auth/my-data/", views.my_data, name="my_data"),
+    path("auth/delete-account/", views.delete_account, name="delete_account"),
 
     # Vehicle Catalog Endpoints
     path("car-brands/", views.car_brand_list_create, name="car_brand_list_create"),
@@ -96,6 +98,7 @@ urlpatterns = [
     path("invoices/<str:pk>/pdf/", views.invoice_pdf, name="invoice_pdf"),
     path("invoices/<int:pk>/pay/", views.invoice_pay, name="invoice_pay"),
     path("bookings/<str:pk>/generate-invoice/", views.booking_generate_invoice, name="booking_generate_invoice"),
+    path("reminders/unsubscribe/", views.reminders_unsubscribe, name="reminders_unsubscribe"),
     path("reminders/", views.service_reminders, name="service_reminders"),
     path("vehicles/<int:pk>/health-score/", views.vehicle_health_score, name="vehicle_health_score"),
 

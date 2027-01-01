@@ -437,7 +437,7 @@ class Phase4ServiceBookingTests(TestCase):
 
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.IN_SERVICE)
-        self.assertEqual(float(booking.estimated_cost), 2499.00 + 1500.00)
+        self.assertEqual(float(booking.estimated_cost), 2499.00 + 1500.00 + 400.00)  # part and one hour of labour
 
 
 class Phase9To11CompleteOperationsTests(TestCase):
@@ -1025,7 +1025,7 @@ class RepairEvidenceUploadTests(TestCase):
         res = self.upload("brake.html", buf.getvalue(), "image/jpeg")
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
         self.assertEqual(res.data["media_type"], "PHOTO")
-        self.assertTrue(res.data["file"].endswith(".jpg"))
+        self.assertTrue(res.data["file"].partition("?")[0].endswith(".jpg"))
         self.assertNotIn("brake", res.data["file"])
 
     def test_disguised_or_missing_files_are_rejected(self):
@@ -1255,7 +1255,7 @@ class SecurityAuditTests(TestCase):
         self.assertEqual(self.client.post(f"/api/repair-requests/{rr.id}/approve/").status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(self.client.post(f"/api/repair-requests/{rr.id}/reject/").status_code, status.HTTP_409_CONFLICT)
         self.booking.refresh_from_db()
-        self.assertEqual(float(self.booking.estimated_cost), 5500.0)
+        self.assertEqual(float(self.booking.estimated_cost), 5900.0)  # 4000 + the part (1500) + one hour of labour (400)
 
         self.booking.status = BookingStatus.COMPLETED
         self.booking.save()
@@ -1446,7 +1446,7 @@ class ReturnDeliveryTests(TestCase):
         for _ in range(5):
             self.post(self.drv, "delivery-otp/verify/", {"otp_code": wrong})
         res = self.post(self.drv, "delivery-otp/verify/", {"otp_code": self.job.delivery_otp})
-        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.status_code, 429)
         self.assertIn("Maximum", res.data["error"])
 
 
@@ -1900,7 +1900,8 @@ class PasswordAuthTests(TestCase):
         self.client = APIClient()
 
     def register(self, **overrides):
-        body = {"name": "Meera Iyer", "email": "meera@example.com", "phone": "9845012345", "password": "Garage#Blue77"}
+        body = {"name": "Meera Iyer", "email": "meera@example.com", "phone": "9845012345", "password": "Garage#Blue77",
+                "accept_terms": True, "confirm_adult": True}
         body.update(overrides)
         return self.client.post("/api/auth/register/", body, format="json")
 
@@ -1930,13 +1931,13 @@ class PasswordAuthTests(TestCase):
         res = self.register(phone="", password="Another#Pass91")
         self.assertEqual(res.status_code, 400)
         self.assertIn("already exists", res.data["error"])
-        self.assertEqual(self.login("meera@example.com", "Another#Pass91").status_code, 400)
+        self.assertEqual(self.login("meera@example.com", "Another#Pass91").status_code, 401)
 
     def test_same_message_for_unknown_account_and_wrong_password(self):
         self.register()
         wrong = self.login("meera@example.com", "nope-nope")
         unknown = self.login("nobody@example.com", "nope-nope")
-        self.assertEqual((wrong.status_code, unknown.status_code), (400, 400))
+        self.assertEqual((wrong.status_code, unknown.status_code), (401, 401))
         self.assertEqual(wrong.data["error"], unknown.data["error"])
 
     def test_lockout_after_five_wrong_passwords(self):
@@ -1991,7 +1992,7 @@ class RoleSignInTabTests(TestCase):
 
     def test_wrong_password_on_wrong_tab_reveals_nothing(self):
         res = self.login("tab_d@example.com", "not-it", "CUSTOMER")
-        self.assertEqual((res.status_code, res.data["error"]), (400, "Invalid email or password."))
+        self.assertEqual((res.status_code, res.data["error"]), (401, "Invalid email or password."))
         self.assertNotIn("account_role", res.data)
 
     def test_superuser_counts_as_admin(self):
@@ -2029,7 +2030,7 @@ class GeocodingTests(TestCase):
 
         calls = []
         payload = [{"display_name": "Koramangala, Bengaluru, Karnataka, India", "lat": "12.9352", "lon": "77.6245"}]
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", self.fake_urlopen(payload, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen(payload, calls)):
             res = self.client.get("/api/location/search/?q=Koramangala")
             again = self.client.get("/api/location/search/?q=koramangala")
         self.assertEqual(res.status_code, 200)
@@ -2042,7 +2043,7 @@ class GeocodingTests(TestCase):
         from unittest import mock
 
         calls = []
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", self.fake_urlopen({"display_name": "100 Feet Road, Indiranagar"}, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen({"display_name": "100 Feet Road, Indiranagar"}, calls)):
             res = self.client.get("/api/location/reverse/?lat=12.97841&lng=77.64081")
         self.assertEqual(res.data["address"], "100 Feet Road, Indiranagar")
         self.assertEqual(self.client.get("/api/location/reverse/?lat=abc&lng=1").status_code, 400)
@@ -2052,7 +2053,7 @@ class GeocodingTests(TestCase):
     def test_service_down_gives_a_friendly_502(self):
         from unittest import mock
 
-        with mock.patch("api.geocoding_service.urllib.request.urlopen", side_effect=OSError("no network")):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")):
             res = self.client.get("/api/location/search/?q=Whitefield")
         self.assertEqual(res.status_code, 502)
         self.assertIn("Move the map", res.data["error"])
@@ -2087,7 +2088,7 @@ class RoutingTests(TestCase):
         from unittest import mock
 
         calls = []
-        with mock.patch("api.routing_service.urllib.request.urlopen", self.fake_urlopen(self.OSRM_REPLY, calls)):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen(self.OSRM_REPLY, calls)):
             res = self.client.get("/api/location/route/?from=12.97841,77.64081&to=12.9352,77.6245")
             # GPS jitter of a few metres reuses the cached route
             again = self.client.get("/api/location/route/?from=12.97843,77.64079&to=12.9352,77.6245")
@@ -2108,9 +2109,9 @@ class RoutingTests(TestCase):
     def test_no_route_or_service_down_gives_502(self):
         from unittest import mock
 
-        with mock.patch("api.routing_service.urllib.request.urlopen", self.fake_urlopen({"code": "NoRoute", "routes": []}, [])):
+        with mock.patch("urllib.request.urlopen", self.fake_urlopen({"code": "NoRoute", "routes": []}, [])):
             self.assertEqual(self.client.get("/api/location/route/?from=12.97,77.64&to=12.93,77.62").status_code, 502)
-        with mock.patch("api.routing_service.urllib.request.urlopen", side_effect=OSError("no network")):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no network")):
             self.assertEqual(self.client.get("/api/location/route/?from=12.98,77.64&to=12.93,77.62").status_code, 502)
 
     def test_requires_sign_in(self):
@@ -2370,7 +2371,7 @@ class GoogleSignInTests(TestCase):
         self.client = APIClient()
 
     def google(self, claims=None, role=None, error=None):
-        body = {"credential": "google-id-token"}
+        body = {"credential": "google-id-token", "accept_terms": True, "confirm_adult": True}
         if role:
             body["role"] = role
         with patch("api.views.verify_google_credential", side_effect=error, return_value=claims or google_claims()) as verify:
@@ -2392,7 +2393,7 @@ class GoogleSignInTests(TestCase):
         self.assertIn("access", res.data)
 
     def test_existing_account_signs_in_by_email_and_lockout_is_cleared(self):
-        user = User.objects.create_user(username="meera", email="Meera@Gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER)
+        user = User.objects.create_user(username="meera", email="Meera@Gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER, is_verified=True)
         user.password_attempts = 3
         user.password_locked_until = timezone.now() + timedelta(minutes=10)
         user.save()
@@ -2421,7 +2422,7 @@ class GoogleSignInTests(TestCase):
         self.assertEqual(self.google().status_code, status.HTTP_403_FORBIDDEN)
 
     def test_bad_credential_and_google_outage(self):
-        self.assertEqual(self.google(error=GoogleSignInError("expired")).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.google(error=GoogleSignInError("expired")).status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(self.google(error=GoogleUnavailableError("timeout")).status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(self.client.post("/api/auth/google/", {}, format="json").status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(User.objects.exists())
@@ -2446,7 +2447,7 @@ class GoogleSignInTests(TestCase):
         self.assertEqual(login.status_code, status.HTTP_200_OK)
 
     def test_password_sign_in_or_old_google_sign_in_still_needs_the_current_password(self):
-        User.objects.create_user(username="meera", email="meera@gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER)
+        User.objects.create_user(username="meera", email="meera@gmail.com", password="Garage#Blue77", role=UserRole.CUSTOMER, is_verified=True)
         password_token = self.client.post(
             "/api/auth/login/", {"identifier": "meera@gmail.com", "password": "Garage#Blue77"}, format="json"
         ).data["access"]
@@ -2553,7 +2554,7 @@ class BookingExtrasTests(TestCase):
         return Coupon.objects.create(**{"code": "welcome10", "discount_type": "PERCENT", "value": 10, **kw})
 
     def check(self, code):
-        return self.client.post("/api/coupons/check/", {"code": code, "service_type": self.st.id}, format="json")
+        return self.client.post("/api/coupons/check/", {"code": code, "service_type": self.st.id, "vehicle": self.vehicle.id}, format="json")
 
     def test_percent_coupon_with_cap_and_flat_coupon(self):
         self.coupon(max_discount=150)
@@ -2975,7 +2976,7 @@ class RetiredManagerRoleTests(TestCase):
         self.assertNotIn("access", res.data)
         # A wrong password still gets the usual answer, so the message doesn't reveal the account
         wrong = self.client.post("/api/auth/login/", {"identifier": "old_m@example.com", "password": "nope"}, format="json")
-        self.assertEqual(wrong.status_code, 400)
+        self.assertEqual(wrong.status_code, 401)
         with override_settings(GOOGLE_CLIENT_ID="cid"), patch(
             "api.views.verify_google_credential", return_value={"email": "old_m@example.com", "email_verified": True}
         ):
@@ -3060,7 +3061,7 @@ class ProductionSettingsTests(TestCase):
         self.assertEqual(loaded["engine"], "django.db.backends.postgresql")
         self.assertEqual((loaded["name"], loaded["user"], loaded["password"], loaded["host"], loaded["port"]),
                          ("doorstep", "u", "p@ss", "db.example.com", "5432"))
-        self.assertEqual(loaded["options"], {"sslmode": "require"})
+        self.assertEqual(loaded["options"], {"sslmode": "require", "connect_timeout": 5})
         self.assertTrue(loaded["ssl"] and loaded["cookie"])
         self.assertEqual(loaded["csrf"], ["https://app.example.com"])
 
@@ -3085,6 +3086,17 @@ class ProductionSettingsTests(TestCase):
         self.assertIn("PAYMENT_GATEWAY=mock", run.stderr)
         demo = self.load(DATABASE_URL="", ALLOW_SQLITE_IN_PRODUCTION="True")
         self.assertEqual(demo.returncode, 0, demo.stderr[-400:])
+
+    def test_test_payments_on_a_live_site_only_when_switched_on(self):
+        self.assertIn("ALLOW_TEST_PAYMENTS=True", self.load(PAYMENT_GATEWAY="mock").stderr)
+        demo = self.load(PAYMENT_GATEWAY="mock", ALLOW_TEST_PAYMENTS="True")
+        self.assertEqual(demo.returncode, 0, demo.stderr[-400:])
+
+    def test_a_database_reached_over_the_internet_is_always_encrypted(self):
+        remote = json.loads(self.load(DATABASE_URL="postgres://u:p@db.example.com/doorstep").stdout)
+        self.assertEqual(remote["options"], {"sslmode": "require", "connect_timeout": 5})
+        internal = json.loads(self.load(DATABASE_URL="postgres://u:p@dpg-abc123-a/doorstep").stdout)
+        self.assertEqual(internal["options"], {"connect_timeout": 5})
 
     def test_razorpay_with_keys_and_mysql_url(self):
         run = self.load(PAYMENT_GATEWAY="razorpay", RAZORPAY_KEY_ID="rzp_live_x", RAZORPAY_KEY_SECRET="s",
@@ -3235,3 +3247,45 @@ class SetUserRoleCommandTests(TestCase):
         for bad in ("SERVICE_CENTER_MANAGER", "pilot"):
             with self.assertRaisesMessage(CommandError, "Unknown role"):
                 self.run_command("u@example.com", bad)
+
+
+class EnsureAdminCommandTests(TestCase):
+    def run_command(self, **env):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        with patch.dict("os.environ", env, clear=False):
+            call_command("ensure_admin", stdout=out)
+        return out.getvalue()
+
+    def test_creates_an_admin_who_can_sign_in_then_never_touches_it_again(self):
+        out = self.run_command(ADMIN_EMAIL="Owner@Example.com", ADMIN_PASSWORD="Garage#Blue77")
+        self.assertIn("Created admin owner@example.com", out)
+        admin = User.objects.get(email="owner@example.com")
+        self.assertEqual((admin.role, admin.is_superuser, admin.is_staff), (UserRole.ADMIN, True, True))
+        with override_settings(OTP_BYPASS=False):
+            res = APIClient().post("/api/auth/login/", {"identifier": "owner@example.com", "password": "Garage#Blue77", "role": "ADMIN"}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+
+        # Restarting with a different password does not change the existing account
+        self.assertIn("left unchanged", self.run_command(ADMIN_EMAIL="owner@example.com", ADMIN_PASSWORD="Other#Pass2026"))
+        admin.refresh_from_db()
+        self.assertTrue(admin.check_password("Garage#Blue77"))
+
+    def test_does_nothing_without_settings_and_refuses_a_weak_password(self):
+        from django.core.management.base import CommandError
+        with patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop("ADMIN_EMAIL", None)
+            os.environ.pop("ADMIN_PASSWORD", None)
+            self.assertEqual(self.run_command(), "")
+        with self.assertRaisesMessage(CommandError, "too weak"):
+            self.run_command(ADMIN_EMAIL="a@example.com", ADMIN_PASSWORD="12345678")
+        self.assertFalse(User.objects.filter(email="a@example.com").exists())
+
+
+class PopupHeaderTests(TestCase):
+    def test_pages_allow_the_google_sign_in_and_payment_popups_to_answer(self):
+        # "same-origin" (Django's default) silently breaks Google's popup sign-in
+        res = self.client.get("/api/health-check/")
+        self.assertEqual(res["Cross-Origin-Opener-Policy"], "same-origin-allow-popups")

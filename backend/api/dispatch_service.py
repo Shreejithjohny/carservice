@@ -12,10 +12,11 @@ service center (an idle driver waits at the workshop).
 
 Mechanic: the available mechanic of the center with the fewest open jobs.
 """
+from collections import Counter, defaultdict
 from datetime import timedelta
 from math import asin, cos, radians, sin, sqrt
 
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from .models import BookingStatus, DriverLocation, ServiceBooking, User, UserRole
@@ -33,7 +34,7 @@ def haversine_km(lat1, lng1, lat2, lng2):
 
 def center_staff(booking, role):
     """Staff of the booking's center, plus the shared pool of staff not attached to any center."""
-    return User.objects.filter(role=role, is_active=True).filter(
+    return User.objects.select_related("employee_profile__service_center").filter(role=role, is_active=True).filter(
         Q(employee_profile__service_center=booking.service_center)
         | Q(employee_profile__isnull=True)
         | Q(employee_profile__service_center__isnull=True)
@@ -45,9 +46,8 @@ def _is_available(user):
     return employee is None or employee.is_available
 
 
-def _driver_position(driver, booking):
-    """(lat, lng, where-from text) or None when nothing is known."""
-    latest = DriverLocation.objects.filter(driver=driver).order_by("-timestamp").first()
+def _driver_position(driver, booking, latest):
+    """(lat, lng, where-from text) or None when nothing is known. `latest` is their last GPS point."""
     if latest and timezone.now() - latest.timestamp <= GPS_FRESH_FOR:
         return latest.latitude, latest.longitude, "live GPS"
     employee = getattr(driver, "employee_profile", None)
@@ -61,15 +61,24 @@ def rank_drivers(booking):
     """Every candidate driver, best first, with the reasoning shown to the admin."""
     day = booking.preferred_date or timezone.localdate()
     has_pickup_point = booking.pickup_latitude is not None and booking.pickup_longitude is not None
-    rows = []
-    for driver in center_staff(booking, UserRole.DRIVER):
-        jobs = ServiceBooking.objects.filter(assigned_driver=driver, preferred_date=day).exclude(
-            status__in=CLOSED_STATUSES
-        ).exclude(pk=booking.pk)
-        jobs_today = jobs.count()
-        slot_taken = bool(booking.preferred_time) and jobs.filter(preferred_time=booking.preferred_time).exists()
+    newest_point = DriverLocation.objects.filter(driver=OuterRef("pk")).order_by("-timestamp").values("pk")[:1]
+    drivers = list(center_staff(booking, UserRole.DRIVER).annotate(newest_point=Subquery(newest_point)))
+    points = DriverLocation.objects.in_bulk([d.newest_point for d in drivers if d.newest_point])
+    slots = defaultdict(list)  # driver id -> time slots of that day's other jobs
+    for driver_id, slot in (
+        ServiceBooking.objects.filter(assigned_driver__in=drivers, preferred_date=day)
+        .exclude(status__in=CLOSED_STATUSES)
+        .exclude(pk=booking.pk)
+        .values_list("assigned_driver_id", "preferred_time")
+    ):
+        slots[driver_id].append(slot)
 
-        position = _driver_position(driver, booking)
+    rows = []
+    for driver in drivers:
+        jobs_today = len(slots[driver.id])
+        slot_taken = bool(booking.preferred_time) and booking.preferred_time in slots[driver.id]
+
+        position = _driver_position(driver, booking, points.get(driver.newest_point))
         distance = None
         if position and has_pickup_point:
             distance = round(haversine_km(position[0], position[1], booking.pickup_latitude, booking.pickup_longitude), 1)
@@ -101,9 +110,16 @@ def rank_drivers(booking):
 
 
 def rank_mechanics(booking):
+    mechanics = list(center_staff(booking, UserRole.MECHANIC))
+    open_jobs_of = Counter(
+        ServiceBooking.objects.filter(assigned_mechanic__in=mechanics)
+        .exclude(status__in=CLOSED_STATUSES)
+        .exclude(pk=booking.pk)
+        .values_list("assigned_mechanic_id", flat=True)
+    )
     rows = []
-    for mechanic in center_staff(booking, UserRole.MECHANIC):
-        open_jobs = ServiceBooking.objects.filter(assigned_mechanic=mechanic).exclude(status__in=CLOSED_STATUSES).exclude(pk=booking.pk).count()
+    for mechanic in mechanics:
+        open_jobs = open_jobs_of[mechanic.id]
         available = _is_available(mechanic)
         rows.append({
             "mechanic_id": mechanic.id,

@@ -1,9 +1,13 @@
+import hashlib
 import os
 import sys
 from pathlib import Path
 from datetime import timedelta
 import dotenv
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
+
+from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
@@ -22,7 +26,8 @@ if not SECRET_KEY:
         raise ImproperlyConfigured(
             "SECRET_KEY must be set when DEBUG is off. Copy backend/.env.example to backend/.env for local development."
         )
-    SECRET_KEY = "django-insecure-local-development-only-key"
+    # Local development and tests only: the same on every start, so you stay signed in, but not written in the code
+    SECRET_KEY = hashlib.sha256(f"doorstep local development {BASE_DIR}".encode()).hexdigest()
 elif SECRET_KEY.startswith("django-insecure") and not (DEBUG or TESTING):
     raise ImproperlyConfigured("Replace the placeholder SECRET_KEY with a long random value before running with DEBUG off.")
 
@@ -49,6 +54,11 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "config.middleware.RequestLogMiddleware",
+    # Early, so these headers are also on the website files WhiteNoise serves
+    "config.middleware.SecurityHeadersMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "config.middleware.CompressApiMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     # Serves the built website (client/dist) and Django's static files straight from this server
@@ -101,11 +111,15 @@ def database_from_url(url):
         "CONN_MAX_AGE": 60,
         "CONN_HEALTH_CHECKS": True,
     }
-    options = {key: values[-1] for key, values in parse_qs(parts.query).items()}  # e.g. ?sslmode=require
+    # (PostgreSQL and MySQL both count this in seconds; without it an unreachable database hangs requests)
+    options = {"connect_timeout": 5}
+    options |= {key: values[-1] for key, values in parse_qs(parts.query).items()}  # e.g. ?sslmode=require
     if engines[parts.scheme] == "mysql":
         options = {"charset": "utf8mb4", "init_command": "SET sql_mode='STRICT_TRANS_TABLES'", **options}
-    if options:
-        config["OPTIONS"] = options
+    elif "." in config["HOST"] and config["HOST"] != "127.0.0.1":
+        # A database reached over the internet: refuse to send customer data unencrypted
+        options.setdefault("sslmode", "require")
+    config["OPTIONS"] = options
     return config
 
 
@@ -120,7 +134,7 @@ elif USE_MYSQL:
             "ENGINE": "django.db.backends.mysql",
             "NAME": os.getenv("DB_NAME", "smart_doorstep_db"),
             "USER": os.getenv("DB_USER", "root"),
-            "PASSWORD": os.getenv("DB_PASSWORD", "root"),
+            "PASSWORD": os.getenv("DB_PASSWORD", ""),
             "HOST": os.getenv("DB_HOST", "127.0.0.1"),
             "PORT": os.getenv("DB_PORT", "3306"),
             "OPTIONS": {
@@ -138,8 +152,14 @@ else:
         }
     }
 
+# The database gives up on a single query after this long, so one bad query can't hold a server thread
+# forever. Only for the web server: migrations and other `manage.py` commands may take longer.
+DB_QUERY_TIMEOUT_MS = 0 if Path(sys.argv[0]).name == "manage.py" else int(os.getenv("DB_QUERY_TIMEOUT_MS", 20_000))
+
 # Custom User Model
 AUTH_USER_MODEL = "api.User"
+# Password sign-in with a lockout, also used by the Django admin site
+AUTHENTICATION_BACKENDS = ["api.login_security.LockoutBackend"]
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -151,6 +171,8 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 LANGUAGE_CODE = "en-us"
+# Times are stored, and sent by the API, in UTC. This zone only decides what "today" means for booking
+# dates, coupons and reports, and how times look on PDFs and in the Django admin site.
 TIME_ZONE = "Asia/Kolkata"
 USE_I18N = True
 USE_TZ = True
@@ -174,7 +196,7 @@ if SERVE_FRONTEND:
 # Vite puts a content hash in these file names, so browsers may cache them for a year
 WHITENOISE_IMMUTABLE_FILE_TEST = lambda path, url: url.startswith("/assets/")  # noqa: E731
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "api.media_storage.SignedMediaStorage"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
 
@@ -189,12 +211,73 @@ MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT") or BASE_DIR / "media")
 # Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Django's default ("same-origin") cuts the link between the page and popups it opens, which breaks
+# "Sign in with Google" (you pick your account and nothing happens) and payment windows. This value
+# keeps the protection for the page while letting it receive the answer from popups it opened.
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin-allow-popups"
+
+# Content Security Policy: the only places the website may load code, pictures and data from. If
+# malicious HTML ever reached a page, the browser would refuse to run its scripts.
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [
+        CSP.SELF, CSP.WASM_UNSAFE_EVAL,  # WebAssembly: the number plate reader
+        "https://accounts.google.com/gsi/client", "https://*.razorpay.com", "https://maps.googleapis.com",
+    ],
+    "worker-src": [CSP.SELF, "blob:"],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://accounts.google.com/gsi/style"],
+    "font-src": [CSP.SELF, "data:"],
+    "img-src": [CSP.SELF, "data:", "blob:", "https:"],
+    "media-src": [CSP.SELF, "blob:", "https:"],
+    "connect-src": [
+        CSP.SELF, "data:", "blob:", "https://tiles.openfreemap.org", "https://accounts.google.com/gsi/",
+        "https://*.razorpay.com", "https://maps.googleapis.com",
+        # Another map (VITE_MAP_STYLE_URL) needs its address here, e.g. CSP_CONNECT_EXTRA=https://maps.example.com
+        *os.getenv("CSP_CONNECT_EXTRA", "").split(),
+    ],
+    "frame-src": ["https://accounts.google.com/gsi/", "https://*.razorpay.com"],
+    "form-action": [CSP.SELF, "https://*.razorpay.com"],
+    "frame-ancestors": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "object-src": [CSP.NONE],
+}
+
 # CORS Configuration: any origin in development, only listed origins otherwise.
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
+CORS_EXPOSE_HEADERS = ("X-Total-Count", "X-Next-Page", "X-Request-ID")
 
 # REST Framework Settings
+# "default" is shared by all worker processes and servers: strict request limits, address lookups,
+# the version of the public lists. It lives in the database, or in Redis when REDIS_URL is set, which
+# is faster and takes work off the database when there is a lot of traffic.
+# "local" is each process's own memory: quick, for data where small differences don't matter.
+REDIS_URL = os.getenv("REDIS_URL", "").strip()
+LOCAL_CACHE = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "local", "OPTIONS": {"MAX_ENTRIES": 5000}}
+if REDIS_URL:
+    SHARED_CACHE = {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+        "KEY_PREFIX": "doorstep",
+        "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
+    }
+elif DEBUG:
+    SHARED_CACHE = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "shared"}
+else:
+    SHARED_CACHE = {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "doorstep_cache",  # created by migration 0028
+        "OPTIONS": {"MAX_ENTRIES": 20000},
+    }
+CACHES = {"default": SHARED_CACHE, "local": LOCAL_CACHE}
+
+# How long the car catalogue, packages and centers may be cached (0 = off). Changes show at once.
+PUBLIC_LIST_CACHE_SECONDS = 0 if TESTING else 300
+# Records per page in long lists (bookings, invoices, notifications)
+LIST_PAGE_SIZE = 200
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -202,14 +285,31 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    "DEFAULT_THROTTLE_CLASSES": (
+        "api.throttles.GeneralAnonThrottle",
+        "api.throttles.GeneralUserThrottle",
+    ),
+    "EXCEPTION_HANDLER": "config.errors.api_exception_handler",
+    # Generous, because a whole college or office can share one IP address. Off in tests, which send
+    # far more requests than people do.
+    "DEFAULT_THROTTLE_RATES": {
+        scope: None if TESTING else rate
+        for scope, rate in {
+            "anon": "300/min", "user": "600/min", "sign_in": "30/min", "register": "10/min",
+            "handover_code": "30/hour", "location": "60/min", "heavy": "60/min", "train": "6/min",
+        }.items()
+    },
+    # How many proxies in front of the server add to X-Forwarded-For. Wrong values let someone fake
+    # their IP address (too high) or put all visitors under one limit (too low).
+    "NUM_PROXIES": int(os.getenv("TRUSTED_PROXY_COUNT", "0" if DEBUG else "1")),
 }
 
 # Simple JWT Settings
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_EXPIRATION_MINUTES", 60))),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.getenv("JWT_ACCESS_EXPIRATION_MINUTES", 15))),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("JWT_REFRESH_EXPIRATION_DAYS", 7))),
-    "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": False,
+    # Changing the password signs out every other session
+    "CHECK_REVOKE_TOKEN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
@@ -257,7 +357,7 @@ BUSINESS = {
     "phone": os.getenv("BUSINESS_PHONE", "").strip(),
     "gstin": os.getenv("BUSINESS_GSTIN", "").strip(),  # optional
     "city": os.getenv("BUSINESS_CITY", "").strip(),  # whose courts handle disputes, e.g. Bengaluru
-    "policies_updated": os.getenv("POLICIES_UPDATED", "").strip() or "11 November 2026",
+    "policies_updated": os.getenv("POLICIES_UPDATED", "").strip() or "31 December 2026",
 }
 
 
@@ -273,10 +373,13 @@ if not (DEBUG or TESTING):
     problems = []
     if OTP_BYPASS:
         problems.append("OTP_BYPASS is on: anyone could sign in to any account without a password. Set OTP_BYPASS=False.")
-    if PAYMENT_GATEWAY == "mock":
+    # The test payment form marks invoices paid without money moving. Allowed on a live site only when
+    # deliberately switched on, e.g. for a college demo or a pilot without a payment provider.
+    if PAYMENT_GATEWAY == "mock" and not env_flag("ALLOW_TEST_PAYMENTS", False):
         problems.append(
             "PAYMENT_GATEWAY=mock marks invoices paid without any money moving. Use PAYMENT_GATEWAY=razorpay, "
-            "or leave it empty so customers pay at the service center."
+            "leave it empty so customers pay at the service center, or, for a demo only, also set "
+            "ALLOW_TEST_PAYMENTS=True."
         )
     if PAYMENT_GATEWAY == "razorpay" and not (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET):
         problems.append("PAYMENT_GATEWAY=razorpay needs RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.")
@@ -292,13 +395,15 @@ if not (DEBUG or TESTING):
             "coupons from being double-booked. Set DATABASE_URL (PostgreSQL or MySQL). To run a small demo on "
             "SQLite anyway, set ALLOW_SQLITE_IN_PRODUCTION=True."
         )
+    if USE_MYSQL and not DATABASE_URL and DATABASES["default"]["PASSWORD"] in ("", "root"):
+        problems.append("DB_PASSWORD is empty or 'root'. Give the database user a strong password.")
     if problems:
         raise ImproperlyConfigured("Unsafe production settings:\n- " + "\n- ".join(problems))
 
     # HTTPS everywhere. The host's proxy terminates TLS and tells us with X-Forwarded-Proto.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = env_flag("SECURE_SSL_REDIRECT", True)
-    SECURE_REDIRECT_EXEMPT = [r"^api/health-check/$"]  # hosts check health over plain HTTP from inside
+    SECURE_REDIRECT_EXEMPT = [r"^api/health-check/$", r"^health/?$"]  # hosts check health over plain HTTP from inside
     SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", str(60 * 60 * 24 * 30)))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = False
     SESSION_COOKIE_SECURE = True
@@ -307,3 +412,56 @@ if not (DEBUG or TESTING):
     SECURE_REFERRER_POLICY = "same-origin"
     # Lets the Django admin site's forms work behind the host's HTTPS proxy
     CSRF_TRUSTED_ORIGINS = [f"https://{host.lstrip('.')}" for host in ALLOWED_HOSTS if host not in ("*", "localhost", "127.0.0.1", "testserver")]
+
+
+# ---------------------------------------------------------------------------------------------
+# Logs and error reports. A live server writes one JSON object per line to the standard output, with
+# passwords, tokens, emails and phone numbers removed (config/logs.py).
+# ---------------------------------------------------------------------------------------------
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"only_crashes": {"()": "config.logs.OnlyCrashes"}},
+    "formatters": {"json": {"()": "config.logs.JsonFormatter"}, "text": {"format": "%(levelname)s %(name)s: %(message)s"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "text" if DEBUG else "json"},
+        "none": {"class": "logging.NullHandler"},
+    },
+    "root": {"handlers": ["none" if TESTING else "console"], "level": "INFO"},
+    "loggers": {
+        # Its lines go through our handler, in our format
+        "django": {"handlers": [], "level": "INFO", "propagate": True},
+        "django.request": {"level": "ERROR", "filters": ["only_crashes"]},
+        # The development server already prints every request
+        "access": {"level": "WARNING" if DEBUG else "INFO"},
+    },
+}
+
+# Error tracking with Sentry (sentry.io): set SENTRY_DSN to get a report and an email for every
+# server error. Reports hold the place in the code, not the visitor's data.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+if SENTRY_DSN and not TESTING:
+    import logging
+
+    import sentry_sdk
+    from sentry_sdk.integrations.logging import LoggingIntegration
+
+    from .logs import scrub_error_report
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+        },
+        max_request_body_size="never",
+        max_breadcrumbs=0,
+        # Logged errors become reports; other log lines are not sent
+        integrations=[LoggingIntegration(level=None, breadcrumb_level=None, event_level=logging.ERROR)],
+        before_send=scrub_error_report,
+    )

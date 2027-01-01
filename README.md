@@ -117,13 +117,14 @@ npm run dev --prefix client
 ```
 
 ### Tests and checks
-There are three kinds of automated tests. GitHub runs all of them on every pull request and on every push to `main` (the "CI" check, `.github/workflows/ci.yml`).
+There are three kinds of automated tests, and a load test you start by hand. GitHub runs the first three on every pull request and on every push to `main` (the "CI" check, `.github/workflows/ci.yml`).
 
 | Tests | What they cover | Command |
 |---|---|---|
 | Backend (Django) | API rules: bookings, slots, pickup/delivery codes, passwords, Google sign-in, payments, invoices, auto-assignment, ... | `python backend/manage.py test api` (should end with "OK") |
 | Frontend unit (Vitest) | Small helpers: distances, road-route maths, ETAs, map arrow direction, simulated-drive spacing, sign-in routes | `npm test --prefix client` (with coverage: `npm run test:coverage --prefix client`) |
-| Browser (Playwright) | The real app in Chrome: sign in, book a pickup on the map, the admin confirms and a driver is auto-assigned, the driver shares GPS or simulates the drive, the customer tracks it, an admin adds staff, and one booking goes through all four roles to a paid invoice | `npm run test:e2e --prefix client` |
+| Browser (Playwright) | The real app in Chrome: sign in, book a pickup on the map, the admin confirms and a driver is auto-assigned, the driver shares GPS or simulates the drive, the customer tracks it, an admin adds staff, one booking goes through all four roles to a paid invoice, a customer fails to reach admin pages or other people's records, nothing outside loads before consent, and every page passes the WCAG AA rules a program can check, in light and dark | `npm run test:e2e --prefix client` |
+| Load (k6, by hand) | The three heaviest lists with 30 users at once, with speed budgets | See `load/README.md` |
 
 The browser tests start their own backend and frontend (ports 8001 and 5174) with a fresh, seeded database in `client/e2e/.data/`. Your own database and running dev servers are not touched. The first time, download the test browser with:
 ```bash
@@ -230,12 +231,15 @@ With `OTP_BYPASS=True` (set in `.env.example`) each tab shows a "Try the demo �
 | Learned cost estimator | Admin overview → *Repair cost model*; `python manage.py train_cost_model` | Used once 30+ completed, approved repairs exist; otherwise the rule formula. See below. |
 | Email + password sign-in | Login, Register, Forgot password; key icon in the header to change password | Passwords are hashed by Django and must pass its strength rules. 5 wrong passwords lock the account for 15 minutes. |
 | Contact number at booking | Booking form | The customer confirms the mobile number the driver should call (filled in from their profile). It is checked, stored on the booking, and shown to the driver and the admin. |
+| Prices per car | Booking form; Django admin → Service prices | Every package has its own price for each of the 56 car models in the catalogue: a general service is ₹3,319 for a Swift and ₹17,291 for a C-Class. The price is fixed at booking and is the one on the invoice. Electric cars are not offered oil changes or engine service. Sources: [docs/PRICES.md](docs/PRICES.md). |
 | Coupons | "Coupon code" on the booking form; create codes in the Django admin (`/django-admin/` → Coupons) | Percent or flat discounts with optional cap, minimum package price, dates, total uses and uses per customer. The discount is fixed at booking and comes off the package price before GST on the invoice. The demo seed adds `WELCOME10`. |
 | Reschedule | "Reschedule pickup" on the Track page | While a booking is Pending or Confirmed, the customer can move it to any slot with room. The customer, the admins and the assigned driver are notified. |
 | Browser alerts | Bell button in the header (needs `VAPID_*` keys) | Web Push: notifications arrive even when the site is closed. Works in Chrome, Edge, Firefox and Android; on iPhone only after "Add to Home Screen". Not available in private windows. |
 | Razorpay payments | "Pay" on an invoice with `PAYMENT_GATEWAY=razorpay` | Real payments by UPI, card, net banking or wallet in Razorpay's own window; card details never reach this server. Every payment is verified by signature and re-checked with Razorpay (order, amount, status), and a webhook covers customers who close the page. Refunds are made in the Razorpay dashboard. |
 | Refunds | Admin → Invoices → open a paid invoice → **Refund** | Refunds the whole payment (through Razorpay for a real payment; on record only for a test payment). A reason is required. The invoice becomes Refunded and cannot be paid again; the customer is notified. |
-| Policy pages | `/privacy`, `/terms`, `/refunds`, `/contact`, linked from the landing, sign-in and register pages | Your business details come from the `BUSINESS_*` settings. The text is a starting point, not legal advice: read and adjust it. |
+| Policy pages | `/privacy`, `/terms`, `/refunds`, `/cookies`, `/contact`, linked from the footer of every page | Your business details come from the `BUSINESS_*` settings. The text is a starting point, not legal advice: read and adjust it. |
+| Consent | Banner on the first visit; changed later on `/cookies` or the Account page | Maps and Google sign-in load only after the visitor agrees. The site has no trackers. List of outside services: `docs/THIRD_PARTIES.md`. |
+| Account and privacy | **Account** (`/app/account`) | Switch service reminders off, download everything held about you, delete the account. Reminders also carry a link that switches them off without signing in. |
 | Sign in with Google | "Sign in with Google" on Login and Register (needs `GOOGLE_CLIENT_ID`) | Signs in the account with the same email, or creates a customer account. Staff accounts are still created by an admin. "Forgot password?" works through it: sign in with Google, then choose a new password (allowed without the old one for 15 minutes after a Google sign-in), and it also clears a password lockout. |
 | Staff accounts | Admin → **Staff** | Add drivers and mechanics to any center with a first password (or **Generate**), shown once to share with them. Mark staff on/off duty; automatic assignment skips off-duty staff. Staff change their password from the key icon. |
 | Profile photos | Click your picture (top right) | Upload a photo or remove it; without one, your initials are shown. The server resizes it to a 256×256 JPEG, turns phone photos the right way up and removes location data (EXIF). Stored in the database, so it works on hosts without a disk. |
@@ -328,6 +332,7 @@ The logo (a map pin with a front door: service at your doorstep) is drawn in `cl
 
 ```
 backend/            Django project (config/) and the api app: models, views, services, tests
+load/               Load test (k6)
 client/             React frontend (unit tests next to the code as *.test.ts; browser tests in client/e2e/)
 .github/workflows/  CI: runs all the tests on every pull request
 research_paper/     Benchmark script used for the accompanying paper

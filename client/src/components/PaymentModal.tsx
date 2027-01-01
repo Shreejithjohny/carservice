@@ -1,7 +1,11 @@
 import { FormEvent, useState } from "react";
 import { CreditCard, Smartphone, X } from "lucide-react";
 import { api, ApiError } from "../services/api";
+import { onceKeys } from "../services/once";
 import { useToast } from "../hooks/useToast";
+import { Modal } from "./ui/Modal";
+import { SubmitButton } from "./ui/SubmitButton";
+import { TapPill } from "./ui/TapPill";
 import type { Invoice, Payment } from "../types";
 
 type PayResponse = { payment: Payment; invoice: Invoice };
@@ -123,9 +127,9 @@ function RazorpayPaymentModal({ invoice, onClose, onPaid }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md space-y-4 rounded-3xl bg-white p-6 text-zinc-900 shadow-2xl dark:bg-zinc-900 dark:text-white">
-        <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
+    <Modal label={`Pay invoice ${invoice.invoice_number}`} onClose={onClose} className="w-full max-w-md rounded-3xl bg-white p-6 dark:bg-zinc-900">
+      <div className="relative space-y-4">
+        <button type="button" onClick={onClose} className="absolute -right-2 -top-2 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
           <X className="h-5 w-5" />
         </button>
         <div>
@@ -136,12 +140,10 @@ function RazorpayPaymentModal({ invoice, onClose, onPaid }: Props) {
         <p className="text-xs text-zinc-500">
           Pay securely with UPI, card, net banking or wallet. The payment window is run by Razorpay; your card or UPI details never reach our servers.
         </p>
-        {error && <p className="rounded-2xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>}
-        <button type="button" disabled={busy} onClick={() => void pay()} className="w-full rounded-2xl bg-brand py-3 text-sm font-bold text-white disabled:opacity-50">
-          {busy ? "Waiting for payment..." : `Pay ₹${amount}`}
-        </button>
+        {error && <p role="alert" className="rounded-2xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>}
+        <SubmitButton type="button" busy={busy} busyLabel="Waiting for payment..." onClick={() => void pay()}>{`Pay ₹${amount}`}</SubmitButton>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -149,6 +151,7 @@ function RazorpayPaymentModal({ invoice, onClose, onPaid }: Props) {
 
 function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
   const { push } = useToast();
+  const [once] = useState(onceKeys);
   const [method, setMethod] = useState<"UPI" | "CARD">("UPI");
   const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
@@ -163,7 +166,12 @@ function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
     setError("");
     try {
       const body = method === "UPI" ? { method, upi_id: upiId } : { method, card_number: cardNumber, card_expiry: cardExpiry };
-      const res = await api<PayResponse>(`/api/invoices/${invoice.id}/pay/`, { method: "POST", body: JSON.stringify(body) });
+      const res = await api<PayResponse>(`/api/invoices/${invoice.id}/pay/`, {
+        method: "POST",
+        headers: once.headers(JSON.stringify(body)),
+        body: JSON.stringify(body),
+      });
+      once.done();
       push({ title: `Payment successful · ${res.payment.transaction_id}` });
       onPaid(res.invoice, res.payment);
     } catch (err) {
@@ -177,9 +185,9 @@ function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
     "mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 focus:ring-2 focus:ring-brand";
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <form onSubmit={onSubmit} className="relative w-full max-w-md space-y-4 rounded-3xl bg-white p-6 text-zinc-900 shadow-2xl dark:bg-zinc-900 dark:text-white">
-        <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
+    <Modal label={`Pay invoice ${invoice.invoice_number}`} onClose={onClose} className="w-full max-w-md rounded-3xl bg-white p-6 dark:bg-zinc-900">
+      <form onSubmit={onSubmit} className="relative space-y-4">
+        <button type="button" onClick={onClose} className="absolute -right-2 -top-2 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
           <X className="h-5 w-5" />
         </button>
         <div>
@@ -190,21 +198,23 @@ function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
 
         {gateway === "mock" && (
           <div className="rounded-2xl border border-amber-300/60 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-            <strong>Test mode — no real money is charged.</strong> Any valid UPI ID or card number (e.g. 4111 1111 1111 1111) succeeds.
+            <strong>Test mode: no real money is charged.</strong> Any valid UPI ID or card number (e.g. 4111 1111 1111 1111) succeeds.
             Use <code>failure@mock</code> or card <code>4000 0000 0000 0002</code> to see a declined payment.
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2">
+        <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-2xl bg-zinc-100 dark:bg-zinc-800">
           {(["UPI", "CARD"] as const).map((m) => (
             <button
               key={m}
               type="button"
+              aria-pressed={method === m}
               onClick={() => setMethod(m)}
-              className={`flex items-center justify-center gap-2 rounded-2xl py-2.5 text-sm font-bold transition ${
-                method === m ? "bg-brand text-white" : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+              className={`relative isolate flex items-center justify-center gap-2 rounded-2xl py-2.5 text-sm font-bold ${
+                method === m ? "text-white" : "text-zinc-700 dark:text-zinc-300"
               }`}
             >
+              {method === m && <TapPill group="pay-method" />}
               {m === "UPI" ? <Smartphone size={16} /> : <CreditCard size={16} />} {m === "UPI" ? "UPI" : "Card"}
             </button>
           ))}
@@ -236,12 +246,10 @@ function MockPaymentModal({ invoice, gateway, onClose, onPaid }: Props) {
           </div>
         )}
 
-        {error && <p className="rounded-2xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>}
+        {error && <p role="alert" className="rounded-2xl bg-rose-500/10 p-3 text-xs font-semibold text-rose-600 dark:text-rose-400">{error}</p>}
 
-        <button disabled={busy} type="submit" className="w-full rounded-2xl bg-brand py-3 text-sm font-bold text-white disabled:opacity-50">
-          {busy ? "Processing..." : `Pay ₹${amount}`}
-        </button>
+        <SubmitButton busy={busy} busyLabel="Processing...">{`Pay ₹${amount}`}</SubmitButton>
       </form>
-    </div>
+    </Modal>
   );
 }

@@ -53,15 +53,15 @@ export function Health() {
   const getComplianceColor = (compliance: string) => {
     switch (compliance) {
       case "Excellent":
-        return "text-emerald-600 bg-emerald-500/10 border-emerald-500/20";
+        return "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20";
       case "Good":
-        return "text-blue-600 bg-blue-500/10 border-blue-500/20";
+        return "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/20";
       case "Fair":
-        return "text-amber-600 bg-amber-500/10 border-amber-500/20";
+        return "text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20";
       case "Needs Attention":
-        return "text-orange-600 bg-orange-500/10 border-orange-500/20";
+        return "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/20";
       default:
-        return "text-rose-600 bg-rose-500/10 border-rose-500/20";
+        return "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/20";
     }
   };
 
@@ -76,12 +76,13 @@ export function Health() {
           <h1 className="text-2xl font-extrabold flex items-center gap-2">
             <Activity className="text-brand-fg" /> Car Health Score
           </h1>
-          <p className="text-sm text-zinc-500">Algorithmic vehicle health monitoring based on service history and inspections</p>
+          <p className="text-sm text-zinc-500">A score worked out from this car's service history and inspections here. It is not a safety inspection.</p>
         </div>
 
         <div className="flex items-center gap-3">
-          <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Select Vehicle:</label>
+          <label htmlFor="health-vehicle" className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Select Vehicle:</label>
           <select
+            id="health-vehicle"
             className="rounded-2xl border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
             value={selectedVehicleId}
             onChange={(e) => setSelectedVehicleId(e.target.value)}
@@ -130,19 +131,19 @@ export function Health() {
                 <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="rounded-2xl bg-zinc-50 p-3 text-center dark:bg-zinc-800/60">
                     <p className="text-[10px] uppercase font-bold text-zinc-400">Completed Services</p>
-                    <p className="text-xl font-black text-emerald-600 mt-1">{healthScore.service_count}</p>
+                    <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{healthScore.service_count}</p>
                   </div>
                   <div className="rounded-2xl bg-zinc-50 p-3 text-center dark:bg-zinc-800/60">
                     <p className="text-[10px] uppercase font-bold text-zinc-400">Resolved Repairs</p>
-                    <p className="text-xl font-black text-blue-600 mt-1">{healthScore.resolved_issue_count}</p>
+                    <p className="text-xl font-black text-blue-600 dark:text-blue-400 mt-1">{healthScore.resolved_issue_count}</p>
                   </div>
                   <div className="rounded-2xl bg-zinc-50 p-3 text-center dark:bg-zinc-800/60">
                     <p className="text-[10px] uppercase font-bold text-zinc-400">Warning Issues</p>
-                    <p className="text-xl font-black text-amber-600 mt-1">{healthScore.warning_issue_count}</p>
+                    <p className="text-xl font-black text-amber-600 dark:text-amber-400 mt-1">{healthScore.warning_issue_count}</p>
                   </div>
                   <div className="rounded-2xl bg-zinc-50 p-3 text-center dark:bg-zinc-800/60">
                     <p className="text-[10px] uppercase font-bold text-zinc-400">Critical Issues</p>
-                    <p className="text-xl font-black text-rose-600 mt-1">{healthScore.critical_issue_count}</p>
+                    <p className="text-xl font-black text-rose-600 dark:text-rose-400 mt-1">{healthScore.critical_issue_count}</p>
                   </div>
                 </div>
               </div>

@@ -4,6 +4,9 @@ import { Car, Plus, Trash2, Edit3, Eye, ShieldCheck, Fuel, Calendar, Wrench, X }
 import { useApi } from "../hooks/useApi";
 import { api, ApiError } from "../services/api";
 import { useToast } from "../hooks/useToast";
+import { HoldButton } from "../components/ui/HoldButton";
+import { Modal } from "../components/ui/Modal";
+import { SubmitButton } from "../components/ui/SubmitButton";
 import { Empty, Skeleton } from "../components/States";
 import { SearchableSelect } from "../components/SearchableSelect";
 import type { Vehicle, CarBrand, CarModel, CarVariant } from "../types";
@@ -119,7 +122,6 @@ export function Vehicles() {
   };
 
   const handleDelete = async (id: number | string) => {
-    if (!confirm("Are you sure you want to remove this vehicle from your garage?")) return;
     try {
       await api(`/api/vehicles/${id}/`, { method: "DELETE" });
       push({ title: "Vehicle removed successfully" });
@@ -222,7 +224,7 @@ export function Vehicles() {
             return (
               <div
                 key={v.id || v._id}
-                className="glass group relative overflow-hidden rounded-3xl p-6 transition duration-200 hover:-translate-y-1 hover:shadow-xl"
+                className="glass group relative rounded-3xl p-6 transition-transform duration-200 hover:-translate-y-1"
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-3">
@@ -234,7 +236,7 @@ export function Vehicles() {
                       <h3 className="text-lg font-bold">{bName} {mName}</h3>
                     </div>
                   </div>
-                  <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] font-bold text-emerald-600">
+                  <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                     Active
                   </span>
                 </div>
@@ -281,14 +283,14 @@ export function Vehicles() {
                   >
                     <Wrench size={13} /> Book
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(v.id || v._id || "")}
-                    className="p-2 text-zinc-400 hover:text-red-500 transition"
-                    title="Delete vehicle"
+                  <HoldButton
+                    compact
+                    label={`Delete ${bName} ${mName}`.trim()}
+                    onConfirm={() => void handleDelete(v.id || v._id || "")}
+                    className="rounded-xl p-2 text-zinc-500 hover:text-red-600 dark:hover:text-red-400"
                   >
                     <Trash2 size={16} />
-                  </button>
+                  </HoldButton>
                 </div>
               </div>
             );
@@ -298,14 +300,15 @@ export function Vehicles() {
 
       {/* Add / Edit Vehicle Modal */}
       {openModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
+        <Modal labelledBy="vehicle-form-title" onClose={() => setOpenModal(false)} className="w-full max-w-lg rounded-3xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-950">
+          <div>
             <div className="flex items-center justify-between border-b border-zinc-200/70 pb-4 dark:border-zinc-800">
-              <h2 className="text-xl font-bold">
+              <h2 id="vehicle-form-title" className="text-xl font-bold">
                 {editingVehicle ? "Edit Vehicle Details" : "Add Vehicle to Garage"}
               </h2>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setOpenModal(false)}
                 className="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800"
               >
@@ -362,10 +365,11 @@ export function Vehicles() {
               {/* 4. Registration Number & Year */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <label htmlFor="vehicle-registration" className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Registration Number *
                   </label>
                   <input
+                    id="vehicle-registration"
                     required
                     className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 font-mono text-sm font-bold tracking-wider dark:border-zinc-700 dark:bg-zinc-900"
                     placeholder="KA 01 AB 1234"
@@ -375,15 +379,16 @@ export function Vehicles() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <label htmlFor="vehicle-year" className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Manufacturing Year
                   </label>
                   <select
+                    id="vehicle-year"
                     className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
                     value={year}
                     onChange={(e) => setYear(Number(e.target.value))}
                   >
-                    {Array.from({ length: 17 }, (_, i) => 2026 - i).map((y) => (
+                    {Array.from({ length: 25 }, (_, i) => new Date().getFullYear() - i).map((y) => (
                       <option key={y} value={y}>
                         {y}
                       </option>
@@ -402,7 +407,7 @@ export function Vehicles() {
                   min={0}
                   inputMode="numeric"
                   className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                  placeholder="e.g. 32500 — used for service reminders"
+                  placeholder="e.g. 32500, used for service reminders"
                   value={odometer}
                   onChange={(e) => setOdometer(e.target.value)}
                 />
@@ -411,10 +416,11 @@ export function Vehicles() {
               {/* Fuel Type & Nickname */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <label htmlFor="vehicle-fuel" className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Fuel Type
                   </label>
                   <select
+                    id="vehicle-fuel"
                     className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
                     value={fuelType}
                     onChange={(e) => setFuelType(e.target.value)}
@@ -428,10 +434,11 @@ export function Vehicles() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <label htmlFor="vehicle-nickname" className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Nickname (Optional)
                   </label>
                   <input
+                    id="vehicle-nickname"
                     className="mt-1 w-full rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
                     placeholder="e.g. My Black Beauty"
                     value={nickname}
@@ -448,27 +455,24 @@ export function Vehicles() {
                 >
                   Cancel
                 </button>
-                <button
-                  disabled={busy}
-                  type="submit"
-                  className="rounded-2xl bg-brand px-6 py-2.5 text-xs font-bold text-white transition hover:bg-brand-hover disabled:opacity-50"
-                >
-                  {busy ? "Saving..." : editingVehicle ? "Save Changes" : "Save Vehicle"}
-                </button>
+                <SubmitButton busy={busy} busyLabel="Saving..." className="rounded-2xl px-6 py-2.5 text-xs">
+                  {editingVehicle ? "Save Changes" : "Save Vehicle"}
+                </SubmitButton>
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Vehicle Detail View Modal */}
       {viewingVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
+        <Modal labelledBy="vehicle-details-title" onClose={() => setViewingVehicle(null)} className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-950">
+          <div>
             <div className="flex items-center justify-between border-b border-zinc-200/70 pb-3 dark:border-zinc-800">
-              <h2 className="text-xl font-bold">Vehicle Details</h2>
+              <h2 id="vehicle-details-title" className="text-xl font-bold">Vehicle Details</h2>
               <button
                 type="button"
+                aria-label="Close this window"
                 onClick={() => setViewingVehicle(null)}
                 className="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800"
               >
@@ -519,7 +523,7 @@ export function Vehicles() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
