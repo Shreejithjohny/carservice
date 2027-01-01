@@ -2155,6 +2155,12 @@ def mechanic_job_status_update(request, pk):
             return Response({"error": f"Mechanics cannot set status '{new_status}'."}, status=status.HTTP_400_BAD_REQUEST)
         if booking.status not in WORKSHOP_STATUSES:
             return Response({"error": "The vehicle is not at the workshop yet."}, status=status.HTTP_400_BAD_REQUEST)
+        # Once the car is ready the customer can no longer answer, so the request would be lost
+        if new_status == BookingStatus.READY_FOR_DELIVERY and booking.repair_requests.filter(status=RepairRequestStatus.PENDING).exists():
+            return Response(
+                {"error": "The customer has not answered a repair request yet. Wait for the answer, or ask an admin."},
+                status=status.HTTP_409_CONFLICT,
+            )
 
     booking.status = new_status
     booking.save()
