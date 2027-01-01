@@ -91,6 +91,10 @@ test("mechanic asks for an extra repair and the customer approves it", async ({ 
     data: { booking: Number(bookingId), issue_title: "Front brake pads", description: "Worn below 2 mm", additional_cost: 1800, estimated_extra_hours: 1 },
   });
   expect(repair.status()).toBe(201);
+  // Moving the job to another stage must not hide the request, and the car can't leave before the answer
+  const jobStatus = (status: string) => request.patch(`/api/mechanic/jobs/${bookingId}/status/`, { headers: headers.mechanic, data: { status } });
+  expect((await jobStatus("Inspection")).status()).toBe(200);
+  expect((await jobStatus("Ready for Delivery")).status()).toBe(409);
 
   await signIn(page, "customer");
   await page.goto("/app/approvals");

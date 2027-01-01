@@ -9,14 +9,15 @@ import { ShieldAlert, Camera, Sparkles } from "lucide-react";
 import { AICostEstimatorModal } from "../components/AICostEstimatorModal";
 import type { Booking } from "../types";
 
+// The stages in which the server accepts an answer (WORKSHOP_STATUSES in the backend)
+const AT_WORKSHOP = new Set<string>(["Vehicle Picked Up", "In Service", "Inspection", "Repair Approval Required"]);
+
 export function RepairApproval() {
   const { data: bookings, loading, reload } = useApi<Booking[]>("/api/bookings/");
   const { push } = useToast();
 
-  // Filter bookings that have active tracking data or repair requests
-  const activeBookings = (bookings || []).filter(
-    (b) => b.status === "Repair Approval Required" || b.status === "In Service"
-  );
+  // Every stage at the workshop: a request must stay visible when the mechanic moves the job to another one
+  const activeBookings = (bookings || []).filter((b) => AT_WORKSHOP.has(b.status));
 
   if (loading) return <Skeleton className="h-96" />;
 
